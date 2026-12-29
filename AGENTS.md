@@ -1,0 +1,13 @@
+# Notes for whoever changes this code
+
+- Rules belong in `src/core/actions`, never in a screen or in `src/http`. Each action states who may call it, checks its input with zod and runs in one transaction.
+- `src/core` stays free of Node, network and screen code. It also runs inside the website's preview and the Android trial app.
+- One install is one hospital. Its name, parts and limits are in the `settings` row (`hospitalOf`). Guard an action of an optional part with `needs(ctx, 'theatre')`, and hide its screen in both apps.
+- Reports for the chairman and board never name a patient. Notifications never name an illness.
+- Money is whole paise. Times are milliseconds. Days are Indian calendar days (`dayOf`).
+- Text that patients or attenders see needs all four languages in `src/core/words.ts`.
+- The latest reading is the newest value of each measure (`latestVitals`), not the newest row.
+- Work that may be saved without internet is listed in `src/core/later.ts`. Add an action only if doing it late is safe.
+- Both apps depend on the names of actions and fields. When you change one, change all three repositories, the server first, and keep the old name working until phones have updated.
+- After a change: `npm run check && npm test`. Then update what the apps share (README, "How it is arranged").
+- Never commit `.env` or a Firebase service account.

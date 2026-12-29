@@ -1,0 +1,11 @@
+node_modules/
+.env
+.env*.local
+.data/
+website/
+*.log
+*.tsbuildinfo
+.DS_Store
+
+# Never commit a Firebase service account
+*service-account*.json
