@@ -77,6 +77,12 @@ Most Indian providers need a registered (DLT) message template. The server sends
 
 Create a webhook to `https://<your address>/webhooks/razorpay` for the event `payment_link.paid`, and use its secret as `RAZORPAY_WEBHOOK_SECRET`. A bill is marked paid only by that signed message. Refunds are recorded in the app; the money itself is returned from the Razorpay dashboard or the cash desk.
 
+## Connected hospitals
+
+A patient gets a code at hospital B, types it under **Bring from a hospital** at hospital A, and B's visits, tests, vaccines and allergies are copied into their record at A. The date of birth must match, only the hospitals listed here can be asked, and the patient sees at B who opened the record.
+
+In `.env`, list the others by name and address: `CONNECTED_HOSPITALS=City Care=https://care.city.example, Lake View=https://care.lakeview.example`. Each hospital keeps its own database. In the sample hospital, two invented hospitals can be tried with the code 11111-11111. This is SevaCare's own link. It is not the national ABDM network.
+
 ## How the apps talk to it
 
 `POST /api/<action>` with a JSON body and `Authorization: Bearer <token>`. Errors are `{code, message}`. `/live` is a WebSocket: send the token, then hear `changed` when something the person can see has changed. Work saved without internet is sent later with `x-once` (a key, so it counts once) and `x-at` (when it was done); anything older than a day is refused.
