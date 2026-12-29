@@ -65,19 +65,64 @@ for (const [engine, open] of engines) describe(`hospital on ${engine}`, () => {
   after(() => db.close?.());
 
   test('login codes: wrong codes run out, right code works once', async () => {
-    const call = (a: string, i: object) => dispatch(db, services, actions, a, i, null) as Promise<any>;
-    const phone = '9811111111', { demoCode } = await call('auth.request', { phone });
-    const wrong = demoCode === '000000' ? '111111' : '000000';
+    // As a real hospital runs: the code is random, goes out by SMS and is never shown.
+    let sms = ''; const live: Services = { ...services, demo: false, sendCode: async (_, code) => { sms = code; } };
+    const call = (a: string, i: object) => dispatch(db, live, actions, a, i, null) as Promise<any>;
+    const phone = '9811111111'; assert.equal((await call('auth.request', { phone })).demoCode, null);
+    const first = sms, not = (code: string) => (code === '123456' ? '111111' : '123456');
     await denied(call('auth.request', { phone }), 'slow_down');
-    assert.ok((await call('auth.verify', { phone, code: wrong })).error);
-    assert.ok((await call('auth.verify', { phone: '+91 98111 11111', code: demoCode })).token);
-    assert.ok((await call('auth.verify', { phone, code: demoCode })).error);
-    clock += 31_000;
-    const second = await call('auth.request', { phone });
-    for (let i = 0; i < 5; i++) await call('auth.verify', { phone, code: second.demoCode === wrong ? '222222' : wrong });
-    assert.ok((await call('auth.verify', { phone, code: second.demoCode })).error);
+    assert.ok((await call('auth.verify', { phone, code: not(first) })).error, 'the sample code opens nothing at a real hospital');
+    assert.ok((await call('auth.verify', { phone: '+91 98111 11111', code: first })).token);
+    assert.ok((await call('auth.verify', { phone, code: first })).error);
+    clock += 31_000; await call('auth.request', { phone });
+    for (let i = 0; i < 5; i++) await call('auth.verify', { phone, code: not(sms) });
+    assert.ok((await call('auth.verify', { phone, code: sms })).error);
+    await denied(call('demo.people', {}), 'not_found');
   });
 
+  test('every kind of person has a sample login with 123456', async () => {
+    const call = (a: string, i: object) => dispatch(db, services, actions, a, i, null) as Promise<any>, kinds = new Set<string>();
+    for (let n = 1; n <= 20; n++) {
+      const phone = String(9000000000 + n); await call('auth.request', { phone }); const { token } = await call('auth.verify', { phone, code: '123456' });
+      for (const h of ((await dispatch(db, services, actions, 'me', {}, token)) as any).hats) kinds.add(h.role ?? h.type);
+    }
+    assert.deepEqual([...kinds].sort(), ['admin', 'attender', 'billing', 'board', 'chairman', 'doctor', 'insurance', 'lab', 'nurse', 'patient', 'pharmacy', 'reception', 'support']);
+  });
+
+  test('passwords: the sample one opens every sample login, never a real hospital, and five wrong tries lock it', async () => {
+    const real: Services = { ...services, demo: false }, call = (s: Services, name: string, input: object, token: string | null = null): Promise<any> => dispatch(db, s, actions, name, input, token);
+    for (let i = 1; i <= 20; i++) assert.ok((await call(services, 'auth.password', { phone: String(9000000000 + i), password: 'Seva@123' })).token);
+    assert.ok((await call(real, 'auth.password', { phone: '9000000004', password: 'Seva@123' })).error);
+    const { token } = await call(services, 'auth.password', { phone: '9000000018', password: 'Seva@123' });
+    await assert.rejects(call(services, 'me.password', { password: '11111111' }, token));
+    await call(services, 'me.password', { password: 'blue river 42' }, token);
+    await denied(call(real, 'me.password', { password: 'green river 42' }, token), 'old_password');
+    assert.ok((await call(services, 'auth.password', { phone: '9000000018', password: 'Seva@123' })).error);
+    assert.ok((await call(real, 'auth.password', { phone: '9000000018', password: 'blue river 42' })).token);
+    for (let i = 0; i < 5; i++) assert.ok((await call(real, 'auth.password', { phone: '9000000018', password: 'no' + i })).error);
+    assert.match((await call(real, 'auth.password', { phone: '9000000018', password: 'blue river 42' })).error, /15 minutes/);
+    clock += 16 * 60_000; assert.ok((await call(real, 'auth.password', { phone: '9000000018', password: 'blue river 42' })).token); clock = T0;
+    assert.ok(!JSON.stringify(await find('users')).includes('blue river'));
+    tokens.vikram = (await call(services, 'demo.enter', { userId: who.vikram.id })).token;
+  });
+  test('health record for life: birth to today, and only the patient lets another hospital in', async () => {
+    const asha = who.asha.hats[0].patientId, l = await as('asha')('life.list', { patientId: asha });
+    assert.equal(l.items.at(-1).kind, 'birth'); assert.ok(l.items.some((i: any) => i.here && i.kind === 'test')); assert.ok(l.places >= 4);
+    assert.deepEqual(l.items.map((i: any) => i.day), l.items.map((i: any) => i.day).sort().reverse());
+    const suresh = who.suresh.hats[0].patientId;
+    await denied(as('arun')('life.list', { patientId: suresh })); await denied(as('asha')('life.list', { patientId: suresh })); await denied(as('reception')('life.list', { patientId: suresh }));
+    await denied(as('divya')('life.share', { patientId: suresh, hours: 24, for: 'x' }));
+    await assert.rejects(as('asha')('life.add', { patientId: asha, day: '1980-01-01', kind: 'test', title: 'x', place: 'y' }));
+    const { id } = await as('asha')('life.add', { patientId: asha, day: '2020-02-02', kind: 'paper', title: 'Eye test', place: 'Drishti' });
+    await as('asha')('life.remove', { id }); assert.ok(!(await as('asha')('life.list', { patientId: asha })).items.some((i: any) => i.id === id));
+    const s = await as('asha')('life.share', { patientId: asha, hours: 24, for: 'Lakeside Clinic' }), open = (code: string) => dispatch(db, services, actions, 'life.open', { code, by: 'Dr Das' }, null) as Promise<any>;
+    const seen = await open(s.code.toLowerCase()); assert.equal(seen.patient.name, 'Asha Menon'); assert.ok(seen.items.every((i: any) => !i.visitId));
+    await denied(open('AAAAA-AAAAA'), 'not_found');
+    assert.equal((await as('asha')('life.shares', { patientId: asha }))[0].opens[0].by, 'Dr Das');
+    clock += 25 * HOUR; await denied(open(s.code), 'not_found'); clock = T0; await open(s.code);
+    await as('asha')('life.stop', { id: s.id }); await denied(open(s.code), 'not_found');
+    assert.ok(!JSON.stringify(await find('consents')).includes(s.code.replace('-', '')));
+  });
   test('each person sees only what they are allowed to', async () => {
     const patientId = who.suresh.hats[0].patientId, visitId = (await find('visits', { patient_id: patientId, kind: 'ipd' }))[0].id;
     await denied(as('suresh')('nothing.here'), 'not_found');
@@ -118,7 +163,7 @@ for (const [engine, open] of engines) describe(`hospital on ${engine}`, () => {
     const divya = (await find('attenders', { name: 'Divya Suresh' }))[0], half = Math.floor(bill.due / 2);
     await as('suresh')('share.set', { visitId, shares: [{ attenderId: divya.id, amount: half }, { attenderId: null, amount: bill.due - half }] });
     const shares = await find('shares', { visit_id: visitId, status: 'open' });
-    for (const [name, share] of [['divya', shares.find(s => s.phone === '9845000102')], ['suresh', shares.find(s => s.phone === '9845000101')]] as const) {
+    for (const [name, share] of [['divya', shares.find(s => s.phone === '9000000013')], ['suresh', shares.find(s => s.phone === '9000000012')]] as const) {
       const p = await as(name)('pay.start', { visitId, amount: share!.amount, method: 'upi', shareId: share!.id });
       const once = await as(name)('pay.test', { id: p.id }), twice = await as(name)('pay.test', { id: p.id });
       assert.equal(once.receipt, twice.receipt);
@@ -387,7 +432,7 @@ describe('blood groups', () => {
 describe('server', () => {
   test('http: with the website attached, an internal error is never shown', async () => {
     const db = new MemoryDatabase(); await db.tx(s => seed(s, T0));
-    const broken: Services = { ...services, sendCode: async () => { throw new Error('secret detail'); } };
+    const broken: Services = { ...services, demo: false, sendCode: async () => { throw new Error('secret detail'); } };
     const app = await buildApp({ db: { ...db, tx: async fn => { if (boom) throw new Error('secret detail'); return db.tx(fn); } } as Database, services: broken, web: process.cwd() + '/assets' });
     let boom = false;
     const post = (action: string, payload: object) => app.inject({ method: 'POST', url: '/api/' + action, payload });
