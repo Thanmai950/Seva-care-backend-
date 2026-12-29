@@ -5,10 +5,11 @@ import { computeBill, projectRoom } from '../src/core/bill';
 import { actions } from '../src/core';
 import { compatible, GROUPS } from '../src/core/groups';
 import { dispatch, HOUR, type Services } from '../src/core/kernel';
+import { sampleOthers } from '../src/core/others';
 import { seed } from '../src/core/seed';
 import { MemoryDatabase, type Database } from '../src/core/store';
 import { buildApp } from '../src/http/app';
-import { testPayments } from '../src/http/integrations';
+import { othersFrom, testPayments } from '../src/http/integrations';
 import { embedded, postgres } from '../src/http/sql';
 
 const T0 = Date.parse('2026-12-27T06:30:00Z'); // noon in India
@@ -122,6 +123,23 @@ for (const [engine, open] of engines) describe(`hospital on ${engine}`, () => {
     clock += 25 * HOUR; await denied(open(s.code), 'not_found'); clock = T0; await open(s.code);
     await as('asha')('life.stop', { id: s.id }); await denied(open(s.code), 'not_found');
     assert.ok(!JSON.stringify(await find('consents')).includes(s.code.replace('-', '')));
+  });
+  test('a record moves between two hospitals that each keep their own data', async () => {
+    const asha = who.asha.hats[0].patientId, far = new MemoryDatabase(), there: Services = { ...services, hospital: 'City Care' };
+    await far.tx(s => seed(s, T0));
+    await far.tx(async s => { await s.update('settings', (await s.find('settings'))[0].id, { name: 'City Care' }); const p = (await s.find('patients', { name: 'Asha Menon' }))[0]; await s.update('patients', p.id, { allergies: ['latex'] }); });
+    const login = async (name: string) => { const u = (await far.tx(s => s.find('users', { name })))[0]; return (await dispatch(far, there, actions, 'demo.enter', { userId: u.id }, null) as any).token; };
+    const code = async (name: string) => { const p = (await far.tx(s => s.find('patients', { name })))[0]; return (await dispatch(far, there, actions, 'life.share', { patientId: p.id, hours: 1, for: 'Test' }, await login(name)) as any).code; };
+    const app = await buildApp({ db: far, services: there }), url = await app.listen({ port: 0, host: '127.0.0.1' }), others = othersFrom(`City Care=${url}`), me = { ...services, others };
+    const bring = (c: string, by = 'asha') => dispatch(db, me, actions, 'life.bring', { patientId: asha, hospitalId: 'h1', code: c }, tokens[by]) as Promise<any>;
+    const good = await code('Asha Menon'), r = await bring(good);
+    assert.ok(r.added >= 3); assert.deepEqual(r.allergies, ['latex']);
+    const l = await as('asha')('life.list', { patientId: asha }); assert.ok(l.items.some((i: any) => i.sentBy === 'City Care' && i.place === 'City Care')); assert.ok(l.patient.allergies.includes('latex'));
+    assert.equal((await bring(good)).added, 0);
+    await denied(bring(await code('Suresh Kumar')), 'other_person'); await denied(bring('AAAAA-AAAAA'), 'not_found'); await denied(bring(good, 'divya'));
+    await app.close(); await denied(bring(good), 'other');
+    assert.throws(() => othersFrom('City=http://care.example'));
+    const s = { ...services, others: sampleOthers }; assert.equal((await dispatch(db, s, actions, 'life.bring', { patientId: asha, hospitalId: 'eye', code: '11111-11111' }, tokens.asha) as any).added, 2);
   });
   test('each person sees only what they are allowed to', async () => {
     const patientId = who.suresh.hats[0].patientId, visitId = (await find('visits', { patient_id: patientId, kind: 'ipd' }))[0].id;

@@ -15,7 +15,7 @@ import { pusher, type Sender } from './push';
 const READS = /^(public\.|auth\.|demo\.|me$|home$|care$|care\.list|bill$|bill\.rooms|bills\.list|chart$|catalog$|beds$|desk\.today|patients\.search|claims\.list|orders\.list|stock\.list|tasks\.list|board\.|staff\.list|setup\.get|reports\.|requests\.list|motions\.list|expenses\.list|my\.work|rota\.week|leaves\.list|doctor\.days|theatre\.day|policy\.list|blood\.stock|pay\.(month|mine)|paper\.(get|page)|payslip\.|bookings\.list|insurers\.list|tariff\.list|audit\.|family\.list|docs\.(list|get)|pay\.status|life\.(list|shares|open)|pass\.|notices\.list|push\.|device\.)/;
 
 /** Requests where somebody could try many guesses. */
-const tight = (req: any) => /^(auth\.|life\.open$)/.test(String(req.params?.action));
+const tight = (req: any) => /^(auth\.|life\.(open|bring)$)/.test(String(req.params?.action));
 
 export async function buildApp(o: { db: Database; services: Services; webhookSecret?: string; web?: string; origins?: string[]; log?: boolean; trustProxy?: boolean; push?: Sender | null }) {
   const app = Fastify({ logger: o.log ? { redact: ['req.headers.authorization'] } : false, bodyLimit: 4_500_000, trustProxy: o.trustProxy ?? false });

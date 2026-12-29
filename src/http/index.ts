@@ -1,9 +1,10 @@
 import { resolve } from 'node:path';
 import type { Services } from '../core/kernel';
 import { newId, zPhone } from '../core/kernel';
+import { sampleOthers } from '../core/others';
 import { seed } from '../core/seed';
 import { buildApp } from './app';
-import { razorpay, smsBy, testPayments } from './integrations';
+import { othersFrom, razorpay, smsBy, testPayments } from './integrations';
 import { firebase, pushConfig } from './push';
 import { embedded, postgres } from './sql';
 
@@ -19,7 +20,7 @@ const services: Services = {
   hospital: env.HOSPITAL_NAME ?? (demo ? 'Rekha Hospital' : 'Your hospital'), demo, now: Date.now,
   sendCode: env.SMS_URL ? smsBy(env.SMS_URL, env.SMS_TOKEN!) : async (phone, code) => console.log(`Login code for ${phone}: ${code}`),
   payments: env.RAZORPAY_KEY_ID ? razorpay(env.RAZORPAY_KEY_ID, env.RAZORPAY_KEY_SECRET!, env.PUBLIC_URL) : live ? null : testPayments,
-  push: pushConfig(env),
+  push: pushConfig(env), others: env.CONNECTED_HOSPITALS ? othersFrom(env.CONNECTED_HOSPITALS) : demo ? sampleOthers : null,
 };
 const push = env.FIREBASE_SERVICE_ACCOUNT ? await firebase(resolve(env.FIREBASE_SERVICE_ACCOUNT)) : null;
 const db = env.DATABASE_URL ? await postgres(env.DATABASE_URL) : await embedded(resolve(env.DATA_DIR ?? '.data'));

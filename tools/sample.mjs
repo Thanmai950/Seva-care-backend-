@@ -3,9 +3,9 @@ import { build } from 'esbuild';
 
 await build({
   stdin: { resolveDir: 'src/core', loader: 'ts', contents: `
-    import { actions } from './index'; import { dispatch, newId } from './kernel'; import { seed } from './seed'; import { MemoryDatabase } from './store';
+    import { actions } from './index'; import { dispatch, newId } from './kernel'; import { seed } from './seed'; import { sampleOthers } from './others'; import { MemoryDatabase } from './store';
     let db = new MemoryDatabase();
-    const services: any = { hospital: 'Rekha Hospital', demo: true, now: Date.now, sendCode: async () => {}, payments: { mode: 'test', createLink: async (p: any) => ({ gatewayId: 'test_' + p.id, url: null }) } };
+    const services: any = { hospital: 'Rekha Hospital', demo: true, now: Date.now, sendCode: async () => {}, payments: { mode: 'test', createLink: async (p: any) => ({ gatewayId: 'test_' + p.id, url: null }) }, others: sampleOthers };
     const phone = (globalThis as any).Phone; let ready: Promise<unknown> = db.tx(s => seed(s, Date.now()));
     async function empty() {
       db = new MemoryDatabase(); services.hospital = 'Your hospital'; const id = newId();

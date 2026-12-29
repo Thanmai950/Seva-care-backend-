@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import type { Services } from '../core/kernel';
+import { AppError, type Others, type Services } from '../core/kernel';
 
 /** Razorpay payment links: the app opens a web page to pay, so it works the same on phones and on the website. */
 export function razorpay(keyId: string, secret: string, returnUrl?: string): NonNullable<Services['payments']> {
@@ -29,3 +29,24 @@ export const smsBy = (url: string, token: string) => async (phone: string, code:
   const res = await fetch(url, { method: 'POST', signal: AbortSignal.timeout(10_000), headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ to: '+91' + phone, code }) });
   if (!res.ok) throw new Error(`SMS provider answered ${res.status}`);
 };
+
+/** Other hospitals that run SevaCare, written as "City Care=https://care.city.example, …". Only these addresses are ever asked. */
+export function othersFrom(text: string | undefined): Others | null {
+  const all = (text ?? '').split(',').map(s => s.trim()).filter(Boolean).map((s, n) => {
+    const cut = s.indexOf('='), name = s.slice(0, cut).trim(), url = new URL(s.slice(cut + 1).trim());
+    if (cut < 1 || !name) throw new Error('Write each hospital as Name=https://address');
+    if (url.protocol !== 'https:' && url.hostname !== 'localhost' && url.hostname !== '127.0.0.1') throw new Error(`${name} needs an https address`);
+    return { id: 'h' + (n + 1), name, url: url.origin };
+  });
+  return all.length ? {
+    list: all.map(({ id, name }) => ({ id, name })),
+    async open(id, code, by) {
+      const h = all.find(x => x.id === id)!;
+      const res = await fetch(`${h.url}/api/life.open`, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000), headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, by }) })
+        .catch(() => { throw new AppError('other', `${h.name} did not answer. Try again in a few minutes`, 502); });
+      if (res.status === 404) throw new AppError('not_found', `This code does not work at ${h.name}. It may have ended. Get a new one there`, 404);
+      if (!res.ok) throw new AppError('other', `${h.name} could not send the record. Try again in a few minutes`, 502);
+      return res.json().catch(() => null);
+    },
+  } : null;
+}
