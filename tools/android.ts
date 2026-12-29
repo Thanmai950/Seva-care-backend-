@@ -4,6 +4,7 @@
  * Run `npm run android:shared` after changing any of them. With --check it only reports whether they are up to date.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
+import { faceNames, faceOf } from '../src/core/faces.ts';
 import { roleName, roomName } from '../src/core/format.ts';
 import { STAFF } from '../src/core/guide.ts';
 import { icons } from '../src/core/icons.ts';
@@ -18,11 +19,13 @@ const out: Record<string, string> = {
   'Words.kt': head + '/** Each sentence in English, Hindi, Kannada and Telugu, in that order. */\n' + map('WORDS', 'List<String>', of(words as Record<string, readonly string[]>, list)),
   'Icons.kt': head + '/** Line icons from Lucide (ISC licence), 24 by 24. */\n' + map('ICONS', 'List<String>', of(icons as Record<string, readonly string[]>, list)),
   'Names.kt': head + map('ROOM_NAME', 'String', of(roomName, q)) + '\n' + map('ROLE_NAME', 'String', of(roleName, q)) + '\n/** What each kind of staff should know on the first day. */\n' + map('STAFF_GUIDE', 'List<String>', of(STAFF, list)) + `\n/** Small bedside work that can wait for the internet. The server checks this list as well. */\nval CAN_WAIT: List<String> = ${list(LATER)}\n`,
+  // Portraits of the invented people. They are only packed into the builds that offer the sample hospital.
+  'faces.json': JSON.stringify(Object.fromEntries(faceNames.map(n => [n, faceOf(n)]))) + '\n',
 };
 const repo = process.env.ANDROID_REPO ?? '../Seva-care-android-';
 let old = 0;
 for (const [name, text] of Object.entries(out)) {
-  const path = `${repo}/app/src/main/java/com/sevacare/app/shared/${name}`;
+  const path = `${repo}/app/src/${name.endsWith('.kt') ? 'main/java/com/sevacare/app/shared' : 'sample/assets'}/${name}`;
   if (process.argv.includes('--check')) { let now = ''; try { now = readFileSync(path, 'utf8'); } catch { /* not made yet */ } if (now !== text) { console.error(`${name} is out of date`); old++; } } else writeFileSync(path, text);
 }
 if (old) { console.error('Run: npm run android:shared'); process.exit(1); }

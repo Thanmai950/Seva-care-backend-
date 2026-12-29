@@ -1,13 +1,8 @@
 import { z } from 'zod';
+import { DEMO_CODE, DEMO_PASSWORD } from '../brand';
 import { newPassword, passwordOk } from '../secret';
 import { action, audit, DAY, fail, MIN, newCode, newId, patientFor, sha, hospitalOf, zId, zPhone, zText, type Ctx } from '../kernel';
 import type { Row } from '../schema';
-
-/** The code for every login at the sample hospital. A real hospital never uses it: there the code is random and goes out by SMS. */
-export const DEMO_CODE = '123456';
-
-/** The sample hospital's password for everyone. Checked only when the server runs as the sample, and never stored. */
-export const DEMO_PASSWORD = 'Seva@123';
 
 const openSession = async (ctx: Ctx, user: Row, by: 'code' | 'password' = 'code') => {
   const token = newId(40);
