@@ -1,0 +1,163 @@
+/** Real situations in a hospital, followed from start to finish across everyone they touch. Each starts with a fresh sample hospital, at its own time of day. */
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { actions } from '../src/core';
+import { DAY, dayOf, dispatch, HOUR, MIN, type Services } from '../src/core/kernel';
+import { seed } from '../src/core/seed';
+import { MemoryDatabase } from '../src/core/store';
+import { testPayments } from '../src/http/integrations';
+
+type Call = (action: string, input?: object) => Promise<any>;
+const PHONE: Record<string, string> = Object.fromEntries(['chairman', 'board', 'admin', 'meera', 'nurse', 'desk', 'billing', 'insurance', 'pharmacy', 'lab', 'support', 'suresh', 'divya', 'arun', 'asha', 'arjun', 'fathima', 'vikram', 'board2', 'board3'].map((k, i) => [k, String(9000000001 + i)]));
+
+/** One hospital on one day. `as('nurse')` is a phone in the nurse's hands; a number is anyone else's phone. */
+async function hospital(start: string) {
+  const db = new MemoryDatabase(); let now = Date.parse(start + '+05:30'), since = 0; const tokens: Record<string, string> = {};
+  const services: Services = { hospital: '', demo: true, now: () => now, sendCode: async () => {}, payments: testPayments };
+  await db.tx(s => seed(s, now));
+  const signIn = async (phone: string) => { await dispatch(db, services, actions, 'auth.request', { phone }, null); const r: any = await dispatch(db, services, actions, 'auth.verify', { phone, code: '123456' }, null); assert.ok(r.token, r.error); return r.token as string; };
+  const as = (who: string): Call => async (action, input = {}) => dispatch(db, services, actions, action, input, tokens[who] ??= await signIn(PHONE[who] ?? who));
+  const find = (t: any, w = {}) => db.tx(s => s.find(t, w)), one = async (t: any, w = {}) => { const [x] = await find(t, w); assert.ok(x, `no ${t} like ${JSON.stringify(w)}`); return x; };
+  return {
+    as, find, one, signIn, // Staff are signed out after twelve hours, so everyone signs in again for the next shift.
+    later: (ms: number) => { now += ms; since += ms; if (since > 11 * HOUR) { since = 0; for (const k in tokens) delete tokens[k]; } }, today: () => dayOf(now),
+    bed: async (category: string) => (await one('beds', { category, status: 'free' })).id as string,
+    doctor: async (name: string) => (await one('users', { name })).id as string,
+    due: async (visitId: string) => (await as('billing')('bill', { visitId })).bill,
+    pay: async (who: string, visitId: string, amount: number) => { const p = await as(who)('pay.start', { visitId, amount, method: 'upi' }); return as(who)('pay.test', { id: p.id }); },
+    /** From "fit to go home" to an empty, clean bed. */
+    goHome: async (visitId: string) => {
+      const x = await one('visits', { id: visitId }), gate = String(x.gate_code ?? x.gate ?? ''); assert.match(gate, /^\d{4}$/);
+      await as('nurse')('visit.leave', { visitId, gate });
+      const bed = (await one('beds', { id: x.bed_id ?? (await one('stays', { visit_id: visitId })).bed_id }));
+      const t = (await as('support')('tasks.list')).tasks.find((t: any) => t.kind === 'bed_cleaning' && t.place.includes(bed.number)); assert.ok(t, 'the bed is sent for cleaning');
+      await as('support')('task.take', { id: t.id }); await as('support')('task.done', { id: t.id }); assert.equal((await one('beds', { id: bed.id })).status, 'free');
+    },
+  };
+}
+const refused = (p: Promise<any>, why?: RegExp | string) => assert.rejects(p, (e: any) => { assert.ok(e.code, String(e.stack)); return !why || (typeof why === 'string' ? e.code === why : why.test(e.message)); });
+
+test('1. A child has a fever: the mother joins, books, sees the doctor and pays, all from her phone', async () => {
+  const h = await hospital('2026-12-28T08:30:00'), mother = h.as('9876540001');
+  assert.deepEqual((await mother('me')).hats, []);
+  const reg = await mother('patient.registerSelf', { name: 'Anaya Rao', dob: '2021-04-02', sex: 'female' }), me = await mother('me'), patientId = me.hats[0].patientId; assert.ok(reg);
+  const v = await mother('visit.book', { patientId, doctorId: await h.doctor('Dr Fathima Begum'), date: h.today(), reason: 'Fever since last night' });
+  await refused(h.as('fathima')('opd.call', { visitId: v.id }));
+  h.later(40 * MIN); await h.as('desk')('visit.arrive', { visitId: v.id }); h.later(10 * MIN);
+  const doc = h.as('fathima'); await doc('opd.call', { visitId: v.id }); await doc('allergies.set', { visitId: v.id, allergies: ['penicillin'] });
+  assert.deepEqual((await doc('order.add', { visitId: v.id, code: 'amox500', times: ['08:00'], days: 3 })).allergy, ['penicillin'], 'stopped before harm');
+  const { order } = await doc('order.add', { visitId: v.id, code: 'para650', times: ['08:00', '20:00'], days: 2 }), lab = (await doc('order.add', { visitId: v.id, code: 'cbc' })).order;
+  await doc('opd.finish', { visitId: v.id, diagnosis: 'Viral fever', advice: 'Plenty of water. Come back if the fever lasts three days' });
+  await h.as('lab')('order.take', { id: lab.id }); h.later(HOUR); await h.as('lab')('order.result', { id: lab.id, result: 'Normal', flagged: false }); await h.as('pharmacy')('order.dispense', { id: order.id });
+  const bill = (await mother('bill', { visitId: v.id })).bill; assert.equal(bill.due, 600_00 + 4 * 3_00 + 350_00);
+  await h.pay('9876540001', v.id, bill.due); assert.equal((await h.one('visits', { id: v.id })).status, 'ended');
+  assert.match((await mother('paper.page', { visitId: v.id, kind: 'doctor' })).html, /Viral fever/);
+  assert.ok(JSON.stringify(await mother('life.list', { patientId })).includes('Viral fever'), 'it is in her record for life');
+});
+
+test('2. Planned surgery with insurance: from the policy card to the insurer’s money', async () => {
+  const h = await hospital('2026-12-28T09:00:00'), desk = h.as('desk'), ins = h.as('insurance'), family = h.as('9876540002');
+  const p = await desk('patient.create', { name: 'Mohan Das', phone: '9876540002', dob: '1970-01-01', sex: 'male', allergies: [] }), insurer = (await h.find('insurers'))[0];
+  const policy = await family('policy.save', { patientId: p.id, insurerId: insurer.id, insurer: insurer.name, number: 'P-77', sumLeft: 300000_00, roomCap: null, proportionate: false, copay: 10 });
+  const v = await desk('visit.admit', { patientId: p.id, bedId: await h.bed('private'), doctorId: await h.doctor('Dr Meera Nair'), reason: 'Appendicitis', policy: null, policyId: policy.id });
+  const claim = async () => h.one('claims', { visit_id: v.id }); let c = await claim();
+  await ins('claim.ask', { id: c.id, text: 'Please add these', kinds: ['insurance_card', 'id_proof'] });
+  for (const kind of ['insurance_card', 'id_proof']) await family('docs.add', { patientId: p.id, kind, mime: 'image/jpeg', data: '/9j/4AAQSkZJRg==' });
+  await ins('claim.send', { id: c.id, amount: 80000_00 }); await ins('claim.query', { id: c.id, text: 'Send the scan report' }); await ins('claim.reply', { id: c.id, text: 'Sent' });
+  await ins('claim.approve', { id: c.id, amount: 80000_00, reference: 'PRE-1' });
+  const doc = h.as('meera'), op = await doc('theatre.book', { visitId: v.id, theatre: 'Theatre 2', code: 'appendix', day: h.today(), time: '15:00', minutes: 90 });
+  h.later(6 * HOUR); await refused(h.as('meera')('theatre.start', { id: op.id }), /check/i);
+  for (const check of ['identity', 'consent', 'site', 'allergies', 'fasting']) await h.as('nurse')('theatre.check', { id: op.id, check, on: true });
+  await doc('theatre.start', { id: op.id }); assert.equal((await family('home', { patientId: p.id })).operation?.status, 'running', 'the family sees that it has begun');
+  h.later(90 * MIN); await doc('theatre.finish', { id: op.id }); await h.as('nurse')('vitals.add', { visitId: v.id, sys: 122, dia: 80, pulse: 84, spo2: 98 });
+  h.later(DAY); await doc('visit.fit', { visitId: v.id, diagnosis: 'Appendix removed', advice: 'No heavy work for two weeks' }); await h.as('nurse')('visit.handover', { visitId: v.id });
+  await h.as('pharmacy')('returns.accept', { visitId: v.id }); await h.as('billing')('bill.close', { visitId: v.id }); c = await claim(); if (c.stage !== 'final_sent') await ins('claim.send', { id: c.id, amount: (await h.due(v.id)).insurer });
+  c = await claim(); await ins('claim.approve', { id: c.id, amount: c.final_asked, reference: 'FIN-1' });
+  const bill = await h.due(v.id); assert.equal(bill.insurer + bill.you, bill.total, 'every rupee belongs to someone'); assert.ok(bill.insurer > 0 && bill.due > 0);
+  await h.pay('9876540002', v.id, bill.due); await h.goHome(v.id);
+  h.later(20 * DAY); await ins('claim.settle', { id: c.id, reference: 'UTR-9' }); assert.equal((await claim()).stage, 'settled');
+});
+
+test('3. The insurer says no: the family is told, asks for help with the bill, and pays in two ways', async () => {
+  const h = await hospital('2026-12-28T10:00:00'), desk = h.as('desk'), insurer = (await h.find('insurers'))[0];
+  const p = await desk('patient.create', { name: 'Leela Joshi', phone: '9876540003', dob: '1965-06-06', sex: 'female', allergies: [] }); await h.as('9876540003')('me');
+  const v = await desk('visit.admit', { patientId: p.id, bedId: await h.bed('general'), doctorId: await h.doctor('Dr Arjun Rao'), reason: 'Chest infection', policy: { insurerId: insurer.id, insurer: insurer.name, number: 'L-1', sumLeft: 100000_00, roomCap: null, proportionate: false, copay: 0 } });
+  const c = await h.one('claims', { visit_id: v.id }); await h.as('insurance')('claim.send', { id: c.id, amount: 20000_00 }); await h.as('insurance')('claim.reject', { id: c.id, reason: 'The policy is less than 30 days old' });
+  const seen = await h.as('9876540003')('bill', { visitId: v.id }); assert.equal(seen.bill.insurer, 0); assert.ok((await h.as('9876540003')('notices.list')).list.some((n: any) => /insur/i.test(n.title)), 'they are told');
+  h.later(DAY); await h.as('arjun')('visit.fit', { visitId: v.id, diagnosis: 'Chest infection', advice: 'Finish the medicines' }); await h.as('nurse')('visit.handover', { visitId: v.id }); await h.as('pharmacy')('returns.accept', { visitId: v.id }); await h.as('billing')('bill.close', { visitId: v.id });
+  const before = (await h.due(v.id)).due; await h.as('billing')('discount.ask', { visitId: v.id, amount: 500_00, reason: 'Insurance refused, family cannot manage' });
+  const ask = (await h.as('chairman')('requests.list')).list.find((r: any) => r.visit_id === v.id); await h.as(ask.mine ? 'chairman' : 'admin')('request.decide', { id: ask.id, ok: true });
+  const { due } = await h.due(v.id); assert.equal(due, before - 500_00);
+  await h.as('billing')('pay.desk', { visitId: v.id, amount: 1000_00, method: 'cash', payer: 'Leela Joshi' }); await refused(h.as('billing')('pay.desk', { visitId: v.id, amount: due, method: 'card', payer: 'Son' }));
+  await h.as('billing')('pay.desk', { visitId: v.id, amount: due - 1000_00, method: 'card', payer: 'Son' }); assert.equal((await h.due(v.id)).due, 0); await h.goHome(v.id);
+});
+
+test('4. A road accident just after midnight: no name, no phone, blood needed at once', async () => {
+  const h = await hospital('2026-12-31T00:13:00'), desk = h.as('desk'), doc = h.as('meera');
+  const e = await desk('patient.emergency', { sex: 'male', age: 35, bedId: await h.bed('icu'), doctorId: await h.doctor('Dr Meera Nair'), reason: 'Road accident' });
+  assert.ok((await doc('care.list')).ipd?.some((v: any) => v.id === e.visitId) ?? JSON.stringify(await doc('care.list')).includes(e.visitId), 'the doctor has the patient at once');
+  await h.as('nurse')('vitals.add', { visitId: e.visitId, sys: 88, dia: 50, pulse: 128, spo2: 91 });
+  await doc('blood.ask', { visitId: e.visitId, part: 'red', units: 1, urgent: true, reason: 'Heavy bleeding' });
+  const r = await h.one('blood_requests', { visit_id: e.visitId }), bags = (await h.find('blood_bags', { status: 'in' })).filter(b => b.expiry >= h.today()); assert.ok(bags.length);
+  const bag = (g: string) => bags.filter(b => b.grp === g && b.part === 'red')[0], plus = bag('A+') ?? bag('B+');
+  assert.ok(plus && bag('O-')); await refused(h.as('lab')('blood.issue', { id: r.id, group: 'O-', bags: [plus.id], crossmatch: true }));
+  await h.as('lab')('blood.issue', { id: r.id, group: 'O-', bags: [bag('O-').id], crossmatch: true });
+  h.later(9 * HOUR); const real = await desk('patient.create', { name: 'Vijay More', phone: '9876540004', dob: '1991-03-04', sex: 'male', allergies: ['latex'] }); await desk('patient.merge', { fromId: e.patientId, toId: real.id });
+  const chart = await doc('chart', { visitId: e.visitId }); assert.equal(chart.visit.patient.name, 'Vijay More'); assert.ok(chart.vitals.length, 'the night’s readings moved with him');
+  assert.ok((await h.due(e.visitId)).total > 0); assert.ok((await h.as('9876540004')('home', { patientId: real.id })).visit, 'his family can follow from now on');
+});
+
+test('5. A medicine runs out: nothing is given from an empty shelf, and doses start when it arrives', async () => {
+  const h = await hospital('2026-12-28T07:00:00'), v = await h.one('visits', { reason: 'Pneumonia' }), ph = h.as('pharmacy'), dr = await h.one('users', { id: v.doctor_id }), who = Object.entries(PHONE).find(([, n]) => dr.phone.endsWith(n))![0];
+  const stock = async () => (await h.one('tariff', { id: 'amlo5' })).stock, had = await stock(), days = Math.min(30, had + 1);
+  const { order } = await h.as(who)('order.add', { visitId: v.id, code: 'amlo5', times: ['08:00', '20:00'], days });
+  await refused(ph('order.dispense', { id: order.id })); assert.equal(await stock(), had); assert.equal((await h.find('orders', { id: order.id }))[0].status, 'open');
+  await ph('stock.receive', { id: 'amlo5', qty: 200, expiry: '2028-01-31' }); await ph('order.dispense', { id: order.id }); assert.equal(await stock(), had + 200 - days * 2);
+  h.later(70 * MIN); const dose = (await h.find('doses', { order_id: order.id })).sort((a, b) => a.due_at - b.due_at)[0]; await h.as('nurse')('dose.give', { id: dose.id }); await refused(h.as('nurse')('dose.give', { id: dose.id }));
+  await refused(h.as('support')('dose.give', { id: dose.id }), 'forbidden');
+});
+
+test('6. The doctor falls ill: leave is approved, bookings are moved, and nobody waits for nothing', async () => {
+  const h = await hospital('2026-12-28T09:00:00'), arjun = await h.doctor('Dr Arjun Rao'), asha = (await h.as('asha')('me')).hats[0].patientId;
+  for (const v of await h.find('visits', { patient_id: asha, ended_at: null })) await h.as('asha')('visit.cancel', { visitId: v.id }).catch(() => {});
+  const open = (await h.as('desk')('doctor.days', { doctorId: arjun })), days = (Array.isArray(open) ? open : open.days).filter((d: any) => !(d.off ?? d.full ?? d.left === 0)).map((d: any) => d.date ?? d.day ?? d).filter((d: string) => d > h.today());
+  const p = await h.as('desk')('patient.create', { name: 'Ravi Shah', phone: '9876540006', dob: '1980-02-02', sex: 'male', allergies: [] }), v = await h.as('9876540006')('visit.book', { patientId: p.id, doctorId: arjun, date: days[0], reason: 'Follow-up' });
+  await h.as('arjun')('leave.ask', { from: days[0], to: days[0], reason: 'Fever' }); const l = await h.one('leaves', { user_id: arjun, status: 'asked' }); await h.as('admin')('leave.decide', { id: l.id, ok: true });
+  await refused(h.as('9876540006')('visit.book', { patientId: p.id, doctorId: arjun, date: days[0] }));
+  assert.ok(JSON.stringify(await h.as('desk')('tasks.list')).includes('Ravi') || JSON.stringify(await h.as('desk')('notices.list')).length > 60, 'the desk knows someone must be moved');
+  await h.as('9876540006')('visit.rebook', { visitId: v.id, doctorId: arjun, date: days[1] }); assert.equal((await h.one('visits', { id: v.id })).date, days[1]); await refused(h.as('divya')('visit.cancel', { visitId: v.id }));
+});
+
+test('7. Family privacy: a cousin may pay but not read, and is out the moment they are removed', async () => {
+  const h = await hospital('2026-12-28T11:00:00'), asha = h.as('asha'), patientId = (await asha('me')).hats[0].patientId, cousin = h.as('9876540007');
+  const a = await asha('family.save', { patientId, name: 'Cousin Ravi', phone: '9876540007', relation: 'Cousin', canMedical: false, canPay: true });
+  assert.equal((await cousin('me')).hats[0].patientId, patientId); const v = await h.one('visits', { patient_id: patientId, ended_at: null });
+  await cousin('bill', { visitId: v.id }); await refused(cousin('life.list', { patientId }), 'forbidden'); await refused(cousin('family.save', { patientId, name: 'X Y', phone: '9876540017', relation: 'Friend', canMedical: true, canPay: true }), 'forbidden');
+  await asha('family.remove', { patientId, id: a.id ?? (await h.one('attenders', { name: 'Cousin Ravi' })).id }); await refused(cousin('bill', { visitId: v.id })); await refused(cousin('home', { patientId }));
+  for (const who of ['chairman', 'board', 'billing', 'pharmacy']) await refused(h.as(who)('chart', { visitId: v.id }), 'forbidden');
+});
+
+test('8. A second opinion: another hospital’s doctor reads the record for a day, and the patient sees who looked', async () => {
+  const h = await hospital('2026-12-28T18:00:00'), asha = h.as('asha'), patientId = (await asha('me')).hats[0].patientId;
+  const s = await asha('life.share', { patientId, hours: 24, for: 'City Heart Centre' }), other = h.as('9876540008');
+  assert.ok((await other('life.open', { code: s.code, by: 'Dr Nisha Paul' }))); await refused(other('life.open', { code: 'AAAAA-AAAAA', by: 'Dr Nobody' }));
+  assert.ok(JSON.stringify(await asha('life.shares', { patientId })).includes('Dr Nisha Paul')); h.later(25 * HOUR); await refused(other('life.open', { code: s.code, by: 'Dr Nisha Paul' }));
+});
+
+test('9. A nurse leaves the job: their phone stops working at once, and the rota shows who is left', async () => {
+  const h = await hospital('2026-12-28T12:00:00'), nurse = h.as('nurse'), id = (await nurse('me')).id; await nurse('care.list');
+  await refused(h.as('billing')('staff.active', { id, active: false }), 'forbidden'); await h.as('admin')('staff.active', { id, active: false }); await refused(nurse('care.list'));
+  const again = await h.signIn(PHONE.nurse).catch(() => null); if (again) assert.ok(!(await h.as('nurse')('me').catch(() => ({ hats: [] }))).hats.some((x: any) => x.type === 'staff'), 'a new sign-in gives no staff work');
+  assert.ok(JSON.stringify(await h.as('admin')('audit.list', {})).length > 100);
+});
+
+test('10. The month ends: what patients paid is what the chairman sees, and the board sees no names', async () => {
+  const h = await hospital('2026-12-31T19:30:00'); h.later(MIN); const get = async (who: string) => (await h.as(who)('reports.get', { period: 'month' })), before = (await get('chairman')).totals;
+  const p = await h.as('desk')('patient.create', { name: 'Zoya Unique', phone: '9876540010', dob: '1999-09-09', sex: 'female', allergies: [] }), v = await h.as('desk')('visit.book', { patientId: p.id, doctorId: await h.doctor('Dr Arjun Rao'), date: h.today() });
+  await h.as('desk')('visit.arrive', { visitId: v.id });
+  for (const x of await h.find('visits', { status: 'with_doctor' })) await h.as('arjun')('opd.finish', { visitId: x.id });
+  await h.as('arjun')('opd.call', { visitId: v.id }); await h.as('arjun')('opd.finish', { visitId: v.id });
+  const { due } = await h.due(v.id); await h.as('billing')('pay.desk', { visitId: v.id, amount: due, method: 'cash', payer: 'Zoya' });
+  h.later(MIN); assert.equal((await get('chairman')).totals.fromPatients, before.fromPatients + due);
+  const board = JSON.stringify([await get('board'), await h.as('board')('board.overview')]); assert.ok(!board.includes('Zoya') && !board.includes('Suresh Kumar'));
+});

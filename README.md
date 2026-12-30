@@ -94,7 +94,7 @@ In `.env`, list the others by name and address: `CONNECTED_HOSPITALS=City Care=h
 | `src/core/` | Every hospital rule: who may do what, visits, bills, insurance, discharge. No network or database code |
 | `src/core/actions/` | One file for each part of the hospital |
 | `src/http/` | Web server, PostgreSQL, SMS, Razorpay, Firebase |
-| `tests/` | The rules, run in memory, on the built-in database and on PostgreSQL |
+| `tests/` | The rules, run in memory, on the built-in database and on PostgreSQL . `scenarios.test.ts` follows ten real situations from start to finish across all the roles |
 | `tools/` | Writes the files the Android app shares with the server |
 
 ```sh
