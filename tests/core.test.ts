@@ -490,3 +490,15 @@ describe('server', () => {
     await app.close();
   });
 });
+
+test('the sample hospital opens at any time of day, and on the last day of a month or year', async () => {
+  const real = Date.now;
+  try {
+    for (const d of ['2026-12-31', '2027-01-01', '2028-02-29']) for (let q = 0; q < 96; q++) {
+      const at = Date.parse(d + 'T00:00:00+05:30') + q * 15 * 60_000 + 1000; Date.now = () => at;
+      await assert.doesNotReject(new MemoryDatabase().tx(async s => {
+        await seed(s, at); const here = (await s.find('visits', { kind: 'opd' })).filter(v => ['arrived', 'with_doctor'].includes(v.status)); assert.equal(here.length, 4);
+      }), `at ${new Date(at).toISOString()}`);
+    }
+  } finally { Date.now = real; }
+});
