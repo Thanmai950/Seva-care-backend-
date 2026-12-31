@@ -388,7 +388,7 @@ for (const [engine, open] of engines) describe(`hospital on ${engine}`, () => {
     const month = '2026-12', at = as('admin'), chair = as('chairman'), nurse = (await at('pay.month', { month })).list.find((x: any) => x.role === 'nurse');
     await denied(as('nurse')('pay.month', { month })); await denied(as('board')('pay.month', { month }));
     await at('pay.edit', { month, userId: nurse.userId, unpaidDays: 2, extra: 0, cut: 0 });
-    const half = Math.round((nurse.basic - Math.round(nurse.basic * 2 / 31)) / 2), net = nurse.basic - Math.round(nurse.basic * 2 / 31) - Math.round(half * .12 / 100) * 100 - Math.ceil(half * .0075 / 100) * 100 - 200_00;
+    const earned = nurse.basic - Math.round(nurse.basic * 2 / 31 / 100) * 100, half = Math.round(earned / 2), net = earned - Math.round(half * .12 / 100) * 100 - Math.ceil(half * .0075 / 100) * 100 - 200_00;
     assert.equal((await at('pay.month', { month })).list.find((x: any) => x.userId === nurse.userId).net, net);
     const mine = (await find('users', { role: 'admin' }))[0];
     await denied(at('pay.set', { userId: mine.id, pay: 99_000_00 })); await denied(at('pay.edit', { month, userId: mine.id, unpaidDays: 0, extra: 100, cut: 0 }));
