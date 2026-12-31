@@ -8,7 +8,7 @@ import { MemoryDatabase } from '../src/core/store';
 import { testPayments } from '../src/http/integrations';
 
 type Call = (action: string, input?: object) => Promise<any>;
-const PHONE: Record<string, string> = Object.fromEntries(['chairman', 'board', 'admin', 'meera', 'nurse', 'desk', 'billing', 'insurance', 'pharmacy', 'lab', 'support', 'suresh', 'divya', 'arun', 'asha', 'arjun', 'fathima', 'vikram', 'board2', 'board3'].map((k, i) => [k, String(9000000001 + i)]));
+const PHONE: Record<string, string> = Object.fromEntries(['chairman', 'board', 'admin', 'meera', 'nurse', 'desk', 'billing', 'insurance', 'pharmacy', 'lab', 'support', 'suresh', 'divya', 'arun', 'asha', 'arjun', 'fathima', 'vikram', 'board2', 'board3', 'imaging', 'kiran', 'leela'].map((k, i) => [k, String(9000000001 + i)]));
 
 /** One hospital on one day. `as('nurse')` is a phone in the nurse's hands; a number is anyone else's phone. */
 async function hospital(start: string) {
@@ -160,4 +160,96 @@ test('10. The month ends: what patients paid is what the chairman sees, and the 
   const { due } = await h.due(v.id); await h.as('billing')('pay.desk', { visitId: v.id, amount: due, method: 'cash', payer: 'Zoya' });
   h.later(MIN); assert.equal((await get('chairman')).totals.fromPatients, before.fromPatients + due);
   const board = JSON.stringify([await get('board'), await h.as('board')('board.overview')]); assert.ok(!board.includes('Zoya') && !board.includes('Suresh Kumar'));
+});
+
+/** A new outpatient in Dr Arjun's room, with their own phone. */
+async function atDoctor(h: Awaited<ReturnType<typeof hospital>>, phone: string, name: string, x: object = {}) {
+  const p = await h.as('desk')('patient.create', { name, phone, dob: '1985-05-05', sex: 'female', allergies: [], ...x }), arjun = await h.doctor('Dr Arjun Rao');
+  for (const v of await h.find('visits', { doctor_id: arjun, status: 'with_doctor' })) await h.as('arjun')('opd.finish', { visitId: v.id });
+  const v = await h.as('desk')('visit.book', { patientId: p.id, doctorId: arjun, date: h.today() }); await h.as('desk')('visit.arrive', { visitId: v.id }); await h.as('arjun')('opd.call', { visitId: v.id });
+  await h.as(phone)('me'); return { p, v, me: h.as(phone) };
+}
+const words = async (call: Call) => (await call('notices.list')).list.map((n: any) => n.title) as string[];
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+
+test('11. A blood test, from the doctor’s order to the patient’s phone: values, a second check, and the trend', async () => {
+  const h = await hospital('2026-12-28T10:00:00'), lab = h.as('lab'), leela = h.as('leela'), { v, me, p } = await atDoctor(h, '9876540011', 'Usha Nair');
+  const { order } = await h.as('arjun')('order.add', { visitId: v.id, code: 'cbc', urgent: true, reason: 'Tired for a month' }); await h.as('arjun')('opd.finish', { visitId: v.id });
+  assert.deepEqual((await me('home', { patientId: p.id })).tests.map((t: any) => [t.name, t.stage]), [['Complete blood count', 0]]);
+  const first = (await lab('tests.list')).orders[0]; assert.equal(first.urgent, true, 'urgent work is at the top');
+  const taken = await lab('order.take', { id: order.id }); assert.match(taken.sample_no, /^S\d{5}$/);
+  await refused(lab('test.enter', { id: order.id, values: [] }), /at least one/);
+  assert.equal((await lab('test.enter', { id: order.id, values: [{ key: 'hb', value: '10.4' }, { key: 'wbc', value: '6,900' }, { key: 'plt', value: '280000' }] })).status, 'check');
+  let r = await me('report.get', { id: order.id }); assert.deepEqual([r.ready, r.vals.length, r.result], [false, 0, null], 'nothing is shown before it is signed');
+  await refused(me('report.page', { id: order.id }), /not ready/); assert.equal((await me('care', { patientId: p.id })).reports[0].result, null);
+  const bill = (await me('bill', { visitId: v.id })).bill; assert.equal(bill.due, 600_00 + 350_00, 'she can pay and go home while the doctor reads it'); await h.pay('9876540011', v.id, bill.due); assert.equal((await h.one('visits', { id: v.id })).status, 'ended');
+  await refused(h.as('arjun')('report.sign', { id: order.id }), 'forbidden'); await refused(lab('report.sign', { id: order.id }), 'forbidden');
+  assert.ok((await leela('reports.mine')).toSign.some((o: any) => o.id === order.id)); await leela('report.sign', { id: order.id, plain: 'A little low in iron' });
+  r = await me('report.get', { id: order.id }); assert.deepEqual(r.vals.map((x: any) => [x.key, x.flag, x.low, x.high]), [['hb', 'L', 12, 16], ['wbc', '', 4500, 11000], ['plt', '', 150000, 400000]], 'judged by the range for a woman');
+  assert.equal(r.signedBy.name, 'Dr Leela Thomas'); assert.ok((await words(me)).includes('A report is ready')); assert.ok((await words(h.as('arjun'))).includes('A test you asked for is ready'));
+  assert.match((await me('report.page', { id: order.id })).html, /Haemoglobin[\s\S]*10\.4[\s\S]*12 to 16[\s\S]*Dr Leela Thomas/);
+  assert.ok((await h.as('arjun')('reports.mine')).fresh.some((o: any) => o.id === order.id)); await h.as('arjun')('report.seen', { id: order.id }); assert.ok(!(await h.as('arjun')('reports.mine')).fresh.some((o: any) => o.id === order.id));
+  const old = (await h.find('orders', { code: 'cbc' })).filter((o: any) => o.vals?.some((x: any) => x.value === '12.9'))[0]; assert.deepEqual((await h.as('asha')('report.get', { id: old.id })).vals[0].past.map((x: any) => x.num), [10.4], 'an earlier value is beside the new one');
+});
+
+test('12. A sample is spoiled in the ward: the nurse takes it again, and the first one is never reported', async () => {
+  const h = await hospital('2026-12-28T10:00:00'), nurse = h.as('nurse'), lab = h.as('lab'), kft = await h.one('orders', { code: 'kft', status: 'open' });
+  assert.ok((await nurse('samples.list')).samples.some((s: any) => s.id === kft.id && s.bed.number === 'I02')); const a = await nurse('order.take', { id: kft.id });
+  await lab('test.reject', { id: kft.id, reason: 'The blood has clotted' }); await refused(lab('test.enter', { id: kft.id, values: [{ key: 'creat', value: '1' }] }), /Collect the sample/);
+  const task = (await nurse('tasks.list')).tasks.find((t: any) => t.kind === 'sample_again'); assert.match(task.note, /clotted/); await nurse('task.take', { id: task.id });
+  const b = await nurse('order.take', { id: kft.id }); assert.notEqual(a.sample_no, b.sample_no); await nurse('task.done', { id: task.id });
+  await lab('test.enter', { id: kft.id, values: [{ key: 'creat', value: '1.1' }] }); await h.as('leela')('report.back', { id: kft.id, reason: 'Potassium is missing' });
+  assert.equal((await lab('tests.list')).orders.find((o: any) => o.id === kft.id).back, 'Potassium is missing');
+  await lab('test.enter', { id: kft.id, values: [{ key: 'creat', value: '1.1' }, { key: 'k', value: '5' }] }); await h.as('leela')('report.sign', { id: kft.id });
+  assert.equal((await h.find('charges', { visit_id: kft.visit_id })).filter((c: any) => c.label === 'Kidney function test').length, 1, 'charged once');
+  const usg = await h.one('orders', { code: 'usg', status: 'open' }); await refused(nurse('order.take', { id: usg.id }), /lab takes/);
+});
+
+test('13. A dangerous value: confirmed, then the doctor is told at once and has to answer', async () => {
+  const h = await hospital('2026-12-28T10:00:00'), lab = h.as('lab'), meera = h.as('meera'), kft = await h.one('orders', { code: 'kft', status: 'open' }); await h.as('nurse')('order.take', { id: kft.id });
+  const values = [{ key: 'k', value: '7.1' }]; assert.deepEqual((await lab('test.enter', { id: kft.id, values })).danger, ['Potassium 7.1 mEq/L']); assert.equal((await h.one('orders', { id: kft.id })).status, 'taken', 'nothing is saved until it is confirmed');
+  await lab('test.enter', { id: kft.id, values, sure: true }); const t = await h.one('tasks', { order_id: kft.id, kind: 'result_alert' }); assert.deepEqual([t.status, t.urgent, t.role], ['open', true, 'doctor']);
+  assert.equal((await meera('reports.mine')).fresh[0].critical, true, 'before the signature'); await meera('report.seen', { id: kft.id }); assert.equal((await h.one('tasks', { id: t.id })).status, 'done');
+  await h.as('leela')('report.sign', { id: kft.id }); assert.equal((await h.find('tasks', { order_id: kft.id, kind: 'result_alert' })).length, 1, 'nobody is alarmed twice');
+});
+
+test('14. An X-ray: a time, safety questions, pictures, the radiologist’s report and the ward', async () => {
+  const h = await hospital('2026-12-28T10:00:00'), room = h.as('imaging'), kiran = h.as('kiran'), { p, v, me } = await atDoctor(h, '9876540014', 'Rekha Rao');
+  const { order } = await h.as('arjun')('order.add', { visitId: v.id, code: 'xray' }), id = order.id; await h.as('arjun')('opd.finish', { visitId: v.id });
+  assert.equal((await h.find('steps', { visit_id: v.id, key: 'tests' }))[0].holder, 'imaging'); await refused(h.as('lab')('order.take', { id }), 'forbidden'); await refused(room('picture.add', { orderId: id, mime: 'image/png', data: PNG }), /Start the scan/);
+  const at = Date.parse('2026-12-28T11:00:00+05:30'); await room('scan.plan', { id, at, place: 'X-ray room 1' }); const seen = (await me('home', { patientId: p.id })).tests[0]; assert.deepEqual([seen.planAt, seen.planPlace, seen.prep], [at, 'X-ray room 1', 'no_metal']);
+  { const said = await words(me); assert.ok(said.some(t => /Your scan is at 28 Dec/.test(t)), said.join()); }
+  await refused(room('scan.start', { id }), /Answer first/); await refused(room('scan.start', { id, answers: { pregnant: 'yes' } }), /Confirm first/); await room('scan.start', { id, answers: { pregnant: 'yes' }, agreed: ['pregnant'] });
+  await refused(room('scan.send', { id }), /at least one picture/); const pic = (await room('picture.add', { orderId: id, mime: 'image/png', data: PNG })).id; await room('scan.send', { id });
+  await refused(me('picture.get', { id: pic }), /not ready/); await refused(kiran('report.sign', { id }), /findings/); assert.equal((await kiran('picture.get', { id: pic })).data, PNG);
+  await kiran('report.sign', { id, scan: { findings: 'Clear lungs', conclusion: 'Normal chest X-ray', plain: 'Your lungs are clear', flagged: false } });
+  assert.equal((await me('picture.get', { id: pic })).data, PNG); assert.equal((await me('report.get', { id })).report.conclusion, 'Normal chest X-ray'); assert.match((await me('report.page', { id })).html, /data:image\/png;base64/);
+  await refused(h.as('asha')('picture.get', { id: pic }), 'forbidden'); await refused(h.as('billing')('report.get', { id }), 'forbidden');
+  const ward = await h.one('orders', { code: 'xray', status: 'open' }); await room('scan.plan', { id: ward.id, at, place: 'X-ray room 1', bring: true }); assert.ok((await h.as('support')('tasks.list')).tasks.some((t: any) => t.kind === 'wheelchair' && t.order_id === ward.id));
+  const usg = await h.as('arjun')('order.add', { visitId: (await atDoctor(h, '9876540024', 'Nisha Jain')).v.id, code: 'usg' }); await refused(room('scan.start', { id: usg.order.id, answers: { form_f: 'yes' } }), /Form F/);
+});
+
+test('15. A report was wrong: the new one replaces it, the old one stays readable, and everyone is told', async () => {
+  const h = await hospital('2026-12-28T10:00:00'), crp = await h.one('orders', { code: 'crp', status: 'done' }), leela = h.as('leela'), fix = { id: crp.id, values: [{ key: 'crp', value: '8.6' }], reason: 'A decimal point was missed' };
+  await refused(h.as('lab')('report.correct', fix), 'forbidden'); await refused(h.as('meera')('report.correct', fix), 'forbidden'); await leela('report.correct', fix);
+  const r = await h.as('divya')('report.get', { id: crp.id }); assert.equal(r.vals[0].num, 8.6); assert.match(r.versions[0].result, /86/); assert.equal(r.versions[0].by, 'Dr Leela Thomas');
+  for (const who of ['suresh', 'divya', 'meera']) assert.ok((await words(h.as(who))).includes('A report was corrected'), who); assert.ok(!(await words(h.as('arun'))).some(t => /report/i.test(t)), 'a son who may only pay hears nothing');
+  await refused(h.as('arun')('report.get', { id: crp.id }), 'forbidden'); assert.ok((await h.as('meera')('reports.mine')).fresh.some((o: any) => o.id === crp.id), 'the doctor has to read it again');
+});
+
+test('16. A small hospital: one lab person does tests and X-rays, and nobody signs', async () => {
+  const h = await hospital('2026-12-28T10:00:00'), admin = h.as('admin'), lab = h.as('lab'); for (const name of ['Salim Pasha', 'Dr Kiran Joshi', 'Dr Leela Thomas']) await admin('staff.active', { id: await h.doctor(name), active: false });
+  const { v, me } = await atDoctor(h, '9876540016', 'Hari Om', { sex: 'male' }), doc = h.as('arjun'), a = (await doc('order.add', { visitId: v.id, code: 'cbc' })).order.id, b = (await doc('order.add', { visitId: v.id, code: 'xray' })).order.id; await doc('opd.finish', { visitId: v.id });
+  assert.deepEqual((await lab('tests.list')).kinds, ['lab', 'scan']); await lab('order.take', { id: a }); assert.equal((await lab('test.enter', { id: a, values: [{ key: 'hb', value: '14' }] })).status, 'done'); assert.equal((await me('report.get', { id: a })).signedBy, null, 'the patient is told that nobody checked it');
+  await lab('scan.start', { id: b }); await refused(lab('scan.send', { id: b }), /what the scan shows/); await lab('scan.send', { id: b, report: { findings: 'Clear', conclusion: 'Normal', flagged: false } }); assert.equal((await h.one('orders', { id: b })).status, 'done');
+  await lab('report.correct', { id: a, values: [{ key: 'hb', value: '14.4' }], reason: 'Typing slip' });
+  const form = (await lab('forms.list')).find((f: any) => f.id === 'cbc'); assert.equal(form.form.confirmed, false); await refused(lab('form.save', { id: 'cbc', sample: 'Blood', prep: 'none', measures: [{ name: 'Haemoglobin', key: 'hb', unit: 'g/dL', low: 17, high: 13 }] }), /below the upper/);
+  await lab('form.save', { id: 'cbc', sample: 'Blood', prep: 'none', measures: [{ name: 'Haemoglobin', key: 'hb', unit: 'g/dL', low: 13, high: 17 }] }); assert.equal((await me('report.get', { id: a })).vals[0].low, 13.5, 'an old report keeps the range it was judged by');
+});
+
+test('17. A signing doctor is not booked by patients, until they are given hours', async () => {
+  const h = await hospital('2026-12-28T10:00:00'), id = await h.doctor('Dr Kiran Joshi'), listed = async () => (await h.as('asha')('public.info')).doctors.some((d: any) => d.id === id);
+  assert.equal(await listed(), false); const asha = (await h.as('asha')('me')).hats[0].patientId; await refused(h.as('asha')('visit.book', { patientId: asha, doctorId: id, date: h.today() }), /does not see patients/);
+  await h.as('admin')('doctor.hours', { id, days: [0, 1, 2, 3, 4, 5, 6], from: '09:00', to: '18:00', slot: 15 }); assert.equal(await listed(), true);
+  const k = (await h.as('admin')('staff.list')).find((u: any) => u.id === id); await h.as('admin')('staff.save', { id, name: k.name, phone: k.phone, role: 'doctor', title: k.title, dept: k.dept }); assert.deepEqual((await h.one('users', { id })).signs, ['scan'], 'an older app does not take the signature away');
 });

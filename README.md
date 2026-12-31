@@ -1,6 +1,6 @@
 # SevaCare server
 
-The backend of SevaCare, a hospital ERP for everyone in a hospital: chairman, board, administrators, doctors, nurses, front desk, billing, insurance desk, pharmacy, lab, ward support, patients and their attenders. Node, PostgreSQL, and notifications by Firebase.
+The backend of SevaCare, a hospital ERP for everyone in a hospital: chairman, board, administrators, doctors, nurses, front desk, billing, insurance desk, pharmacy, lab, X-ray and scan room, ward support, patients and their attenders. Node, PostgreSQL, and notifications by Firebase.
 
 - Website: [Seva-care-frontend-angular-](https://github.com/Thanmai950/Seva-care-frontend-angular-) (Angular)
 - Android app: [Seva-care-android-](https://github.com/Thanmai950/Seva-care-android-) (Kotlin, Jetpack Compose)
@@ -43,6 +43,9 @@ Everyone in the sample hospital is invented. Sign in with a number below and the
 | Doctor, heart | Dr Vikram Shetty | 90000 00018 |
 | Board member | Zubeda Merchant | 90000 00019 |
 | Board member | Thomas Kurian | 90000 00020 |
+| X-ray and scan room | Salim Pasha | 90000 00021 |
+| Radiologist, signs X-ray and scan reports | Dr Kiran Joshi | 90000 00022 |
+| Pathologist, signs blood reports | Dr Leela Thomas | 90000 00023 |
 
 Any other number signs in as a new patient.
 
@@ -76,6 +79,17 @@ Most Indian providers need a registered (DLT) message template. The server sends
 ### Razorpay
 
 Create a webhook to `https://<your address>/webhooks/razorpay` for the event `payment_link.paid`, and use its secret as `RAZORPAY_WEBHOOK_SECRET`. A bill is marked paid only by that signed message. Refunds are recorded in the app; the money itself is returned from the Razorpay dashboard or the cash desk.
+
+## Blood tests, X-rays and scans
+
+1. The **doctor** orders a test or scan from the chart, with a reason, and marks it urgent if it is.
+2. **Blood and urine:** the nurse takes the sample in a ward, the lab takes it from an outpatient. The app gives it a number for the tube. The lab enters the values, and the server marks high, low and dangerous ones. A sample that cannot be used goes back with a reason.
+3. **X-ray and scan:** the room gives a time, which the patient sees with how to prepare. The safety questions come first (pregnancy, metal, dye, Form F for an ultrasound in pregnancy). Then the pictures are added.
+4. A **doctor who signs** (Staff, *Signs reports*) checks the report, signs it or sends it back. Without such a doctor the report goes out at once, and says that nobody checked it.
+5. The **patient and the family** they allow see it on their phone: every value on its usual range, what it means in their language, earlier values, the pictures, and a page to print.
+6. A **dangerous value** reaches the ordering doctor before the signature, and stays on their list until they mark it as read. A signed report can only be corrected with a reason; the old one stays readable and everyone is told.
+
+The usual ranges in `src/core/tests.ts` are starting values for adults. The hospital's own lab must confirm them under **Test ranges** before real use. Pictures are photos or exported images (JPEG, PNG, WebP). A direct connection to the machines (DICOM, PACS, analysers) is not built.
 
 ## Connected hospitals
 

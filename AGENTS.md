@@ -7,6 +7,8 @@
 - Money is whole paise. Times are milliseconds. Days are Indian calendar days (`dayOf`).
 - Text that patients or attenders see needs all four languages in `src/core/words.ts`.
 - The latest reading is the newest value of each measure (`latestVitals`), not the newest row.
+- A patient or attender sees a result only when the order is `done`. `check` means it still waits for a signature. Every new place that shows a result has to respect that.
+- What a test measures comes from `formOf` (`src/core/tests.ts`), and each report keeps the range it was judged by.
 - Work that may be saved without internet is listed in `src/core/later.ts`. Add an action only if doing it late is safe.
 - Both apps depend on the names of actions and fields. When you change one, change all three repositories, the server first, and keep the old name working until phones have updated.
 - After a change: `npm run check && npm test`. Then update what the apps share (README, "How it is arranged").
