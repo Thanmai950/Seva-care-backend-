@@ -418,6 +418,14 @@ for (const [engine, open] of engines) describe(`hospital on ${engine}`, () => {
     await desk('patient.update', { ...details, name: 'Vijay S More', allergies: ['latex', 'penicillin', 'dust'] });
   });
 
+  test('a hospital number that is taken is drawn again', async t => {
+    const draws = [4242, 4242, 4243], real = crypto.getRandomValues.bind(crypto);
+    t.mock.method(crypto, 'getRandomValues', (a: any) => a instanceof Uint32Array && draws.length ? (a[0] = draws.shift()!, a) : real(a));
+    const add = (phone: string) => as('reception')('patient.create', { name: 'Same Number', phone, dob: '1990-01-01', sex: 'female', allergies: [] });
+    await add('9844444411'); await add('9844444412'); t.mock.restoreAll();
+    const rows = await find('patients', { name: 'Same Number' }); assert.deepEqual(rows.map((r: any) => r.uhid.slice(-5)).sort(), ['04242', '04243']);
+  });
+
   test('work saved without internet is recorded once, at its own time, and not after a day', async () => {
     const v = (await find('visits', { kind: 'ipd', ended_at: null }))[0], send = (key: string, at: number, extra = {}) => dispatch(db, services, actions, 'vitals.add', { visitId: v.id, pulse: 77, ...extra }, tokens.nurse!, { key, at });
     const before = (await find('vitals', { visit_id: v.id })).length, at = clock - 2 * HOUR;
