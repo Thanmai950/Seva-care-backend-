@@ -132,5 +132,5 @@ After changing words, icons, names or rules, update the two apps, cloned next to
 - Insurance requests are recorded by the insurance desk, not sent electronically. Sending them needs registration on the National Health Claims Exchange.
 - Salaries are worked out from the monthly salary, unpaid days, additions and cuts. PF, ESI and tax are not calculated, and no money is moved.
 - The ABHA number is stored but not linked to ABDM. Phone numbers, rupees and tax year follow India.
-- No radiology images, video visits or iPhone app.
+- Scan pictures are uploaded by hand and lab values are typed: no link to scan or lab machines yet. No video visits or iPhone app.
 - One server at a time. Running several needs a shared channel for live updates.
