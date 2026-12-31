@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { AppError, type Others, type Services } from '../core/kernel';
+import { AppError, type OtherNow, type Others, type Services } from '../core/kernel';
 
 /** Razorpay payment links: the app opens a web page to pay, so it works the same on phones and on the website. */
 export function razorpay(keyId: string, secret: string, returnUrl?: string): NonNullable<Services['payments']> {
@@ -31,14 +31,30 @@ export const smsBy = (url: string, token: string) => async (phone: string, code:
 };
 
 /** Other hospitals that run SevaCare, written as "City Care=https://care.city.example, …". Only these addresses are ever asked. */
-export function othersFrom(text: string | undefined): Others | null {
+export function othersFrom(text: string | undefined, key?: string | null): Others | null {
   const all = (text ?? '').split(',').map(s => s.trim()).filter(Boolean).map((s, n) => {
     const cut = s.indexOf('='), name = s.slice(0, cut).trim(), url = new URL(s.slice(cut + 1).trim());
     if (cut < 1 || !name) throw new Error('Write each hospital as Name=https://address');
     if (url.protocol !== 'https:' && url.hostname !== 'localhost' && url.hostname !== '127.0.0.1') throw new Error(`${name} needs an https address`);
     return { id: 'h' + (n + 1), name, url: url.origin };
   });
+  /** Emergencies cannot wait for a slow server, so these give up after four seconds. */
+  const ask = async (id: string, action: string, body: object) => {
+    const h = all.find(x => x.id === id)!, res = await fetch(`${h.url}/api/emergency.${action}`, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(4000), headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...body, key }) });
+    if (!res.ok) throw new AppError('other', `${h.name} did not answer`, 502);
+    return res.json() as Promise<any>;
+  };
+  let kept: { at: number; list: Promise<OtherNow[]> } | null = null;
+  const words = (x: unknown) => (typeof x === 'string' ? x.slice(0, 200) : null), num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+  const emergencies = !key ? {} : {
+    near() {
+      if (!kept || Date.now() - kept.at > 20_000) kept = { at: Date.now(), list: Promise.all(all.map(h => ask(h.id, 'status', {}).then((s): OtherNow => ({ id: h.id, name: h.name, phone: words(s.phone), address: words(s.address), lat: num(s.lat), lng: num(s.lng), free: num(s.free) ?? 0, icu: num(s.icu) ?? 0 }), () => ({ id: h.id, name: h.name, quiet: true })))) };
+      return kept.list;
+    },
+    send: (id: string, body: object) => ask(id, 'receive', body), follow: (id: string, ref: string) => ask(id, 'follow', { ref }), cancel: (id: string, ref: string) => ask(id, 'cancel', { ref }),
+  };
   return all.length ? {
+    ...emergencies,
     list: all.map(({ id, name }) => ({ id, name })),
     async open(id, code, by) {
       const h = all.find(x => x.id === id)!;

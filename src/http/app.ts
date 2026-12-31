@@ -12,9 +12,11 @@ import { signatureOk } from './integrations';
 import { pusher, type Sender } from './push';
 
 /** Requests that only read. Everything else tells open screens to refresh. */
-const READS = /^(public\.|auth\.|demo\.|me$|home$|care$|care\.list|bill$|bill\.rooms|bills\.list|chart$|catalog$|beds$|desk\.today|patients\.search|claims\.list|orders\.list|tests\.list|samples\.list|forms\.list|report\.(get|page)|picture\.get|stock\.list|tasks\.list|board\.|staff\.list|setup\.get|reports\.|requests\.list|motions\.list|expenses\.list|my\.work|rota\.week|leaves\.list|doctor\.days|theatre\.day|policy\.list|blood\.stock|pay\.(month|mine)|paper\.(get|page)|payslip\.|bookings\.list|insurers\.list|tariff\.list|audit\.|family\.list|docs\.(list|get)|pay\.status|life\.(list|shares|open)|pass\.|notices\.list|push\.|device\.)/;
+const READS = /^(public\.|auth\.|demo\.|me$|home$|care$|care\.list|bill$|bill\.rooms|bills\.list|chart$|catalog$|beds$|desk\.today|patients\.search|claims\.list|orders\.list|tests\.list|samples\.list|forms\.list|report\.(get|page)|picture\.get|stock\.list|tasks\.list|board\.|staff\.list|setup\.get|reports\.|requests\.list|motions\.list|expenses\.list|my\.work|rota\.week|leaves\.list|doctor\.days|theatre\.day|policy\.list|blood\.stock|pay\.(month|mine)|paper\.(get|page)|payslip\.|bookings\.list|insurers\.list|tariff\.list|audit\.|family\.list|docs\.(list|get)|pay\.status|life\.(list|shares|open)|pass\.|emergency\.(near|status|follow)|ambulance\.(mine|board)|trips\.mine|fleet\.get|notices\.list|push\.|device\.)/;
 
 /** Requests where somebody could try many guesses. */
+/** Emergency help that needs no sign-in. Many people behind one hospital's internet may ask at once, so it has its own, wider limit. */
+const open = (req: any) => /^emergency\./.test(String(req.params?.action));
 const tight = (req: any) => /^(auth\.|life\.(open|bring)$)/.test(String(req.params?.action));
 
 export async function buildApp(o: { db: Database; services: Services; webhookSecret?: string; web?: string; origins?: string[]; log?: boolean; trustProxy?: boolean; push?: Sender | null }) {
@@ -31,7 +33,7 @@ export async function buildApp(o: { db: Database; services: Services; webhookSec
     try { done(null, body.length ? JSON.parse(body.toString()) : {}); } catch { done(Object.assign(new Error('Bad request'), { statusCode: 400 })); }
   });
   app.addHook('onRequest', async (req, reply) => {
-    reply.headers({ 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer', 'strict-transport-security': 'max-age=31536000',
+    reply.headers({ 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer', 'permissions-policy': 'geolocation=(self), camera=(self), microphone=()', 'strict-transport-security': 'max-age=31536000',
       'content-security-policy': `default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws: wss:${o.push ? ' https://fcmregistrations.googleapis.com https://firebaseinstallations.googleapis.com' : ''}; object-src 'none'; frame-src 'self'; base-uri 'self'; frame-ancestors 'none'` });
     const origin = req.headers.origin;
     if (origin && o.origins?.includes(origin)) reply.headers({ 'access-control-allow-origin': origin, 'access-control-allow-headers': 'authorization, content-type, x-once, x-at', vary: 'origin' });
@@ -61,7 +63,7 @@ export async function buildApp(o: { db: Database; services: Services; webhookSec
   });
 
   app.post<{ Params: { action: string } }>('/api/:action', {
-    config: { rateLimit: { max: (req: any) => tight(req) ? 60 : 6000, timeWindow: '1 minute', keyGenerator: (req: any) => req.ip + (tight(req) ? ':auth' : '') } },
+    config: { rateLimit: { max: (req: any) => tight(req) ? 60 : open(req) ? 600 : 6000, timeWindow: '1 minute', keyGenerator: (req: any) => req.ip + (tight(req) ? ':auth' : open(req) ? ':help' : '') } },
   }, async (req, reply) => {
     const token = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1] ?? null;
     reply.header('cache-control', 'no-store');

@@ -141,6 +141,25 @@ for (const [engine, open] of engines) describe(`hospital on ${engine}`, () => {
     assert.throws(() => othersFrom('City=http://care.example'));
     const s = { ...services, others: sampleOthers }; assert.equal((await dispatch(db, s, actions, 'life.bring', { patientId: asha, hospitalId: 'eye', code: '11111-11111' }, tokens.asha) as any).added, 2);
   });
+  test('an emergency goes to the nearest connected hospital with a free ambulance', async () => {
+    const key = 'k'.repeat(32), far = new MemoryDatabase(); let t = T0;
+    const there: Services = { ...services, demo: false, hospital: 'City Care', now: () => t, linkKey: key }; await far.tx(s => seed(s, T0));
+    await far.tx(async s => { await s.update('settings', 'hospital', { name: 'City Care', lat: 12.951, lng: 77.611 }); });
+    const app = await buildApp({ db: far, services: there }), url = await app.listen({ port: 0, host: '127.0.0.1' }), home = new MemoryDatabase(); await home.tx(s => seed(s, T0));
+    const me = (k: string | null, base = url): Services => ({ ...services, demo: false, now: () => t, linkKey: k, others: othersFrom(`City Care=${base}`, k) }), s1 = me(key);
+    const enter = async (d: MemoryDatabase, name: string) => { const u = (await d.tx(s => s.find('users', { name })))[0]; return (await dispatch(d, services, actions, 'demo.enter', { userId: u.id }, null) as any).token as string; }, asha = await enter(home, 'Asha Menon'), desk = await enter(far, 'Kavya Reddy'), driver = await enter(far, 'Basava Naik');
+    const here = { lat: 12.95, lng: 77.61 }, ask = { urgent: true, need: 'chest', name: 'Asha Menon', phone: '9000000015', ...here }, call = (n: string, i: object, s = s1) => dispatch(home, s, actions, n, i, asha) as Promise<any>;
+    const near = await call('emergency.near', here); assert.equal(near.best, 'h1'); assert.equal(near.hospitals.length, 2); assert.ok(near.hospitals[0].km < near.hospitals[1].km);
+    const a = await call('ambulance.ask', ask); assert.equal(a.hospital, 'City Care'); assert.equal(a.away, true);
+    const b: any = await dispatch(far, there, actions, 'ambulance.board', {}, desk), got = b.trips.find((x: any) => x.name === 'Asha Menon'); assert.equal(got.from, 'Rekha Hospital'); assert.equal(got.need, 'chest');
+    await dispatch(far, there, actions, 'ambulance.send', { id: got.id, vehicleId: b.vehicles.find((v: any) => !v.trip).id, driverId: b.drivers.find((d: any) => !d.trip).id }, desk); await dispatch(far, there, actions, 'trip.step', { id: got.id, to: 'going', ...here }, driver); t += 10_000;
+    const m = (await call('ambulance.mine', {})).open[0]; assert.equal(m.status, 'going'); assert.equal(m.driver, 'Basava Naik'); assert.equal(m.hospital, 'City Care'); assert.ok(m.etaAt > t);
+    await call('ambulance.cancel', { id: a.id }); assert.equal((await far.tx(s => s.get('trips', got.id)))!.status, 'cancelled', 'the other hospital stops its ambulance');
+    for (const [action, i] of [['status', {}], ['receive', { from: 'x', ...ask }], ['follow', { ref: 'a'.repeat(32) }], ['cancel', { ref: 'a'.repeat(32) }]] as const) await denied(dispatch(far, there, actions, 'emergency.' + action, { ...i, key: 'wrong' }, null), 'forbidden');
+    await denied(dispatch(far, { ...there, linkKey: null }, actions, 'emergency.status', { key: '' }, null), 'forbidden');
+    await app.close(); const s2 = me(key); t += 60_000; const alone = await call('emergency.near', here, s2); assert.equal(alone.best, 'own'); assert.equal(alone.hospitals.at(-1).quiet, true);
+    assert.equal((await call('ambulance.ask', ask, s2)).away, false, 'when the other hospital is silent, this one takes it');
+  });
   test('each person sees only what they are allowed to', async () => {
     const patientId = who.suresh.hats[0].patientId, visitId = (await find('visits', { patient_id: patientId, kind: 'ipd' }))[0].id;
     await denied(as('suresh')('nothing.here'), 'not_found');

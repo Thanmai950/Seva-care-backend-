@@ -8,7 +8,7 @@ import { MemoryDatabase } from '../src/core/store';
 import { testPayments } from '../src/http/integrations';
 
 type Call = (action: string, input?: object) => Promise<any>;
-const PHONE: Record<string, string> = Object.fromEntries(['chairman', 'board', 'admin', 'meera', 'nurse', 'desk', 'billing', 'insurance', 'pharmacy', 'lab', 'support', 'suresh', 'divya', 'arun', 'asha', 'arjun', 'fathima', 'vikram', 'board2', 'board3', 'imaging', 'kiran', 'leela'].map((k, i) => [k, String(9000000001 + i)]));
+const PHONE: Record<string, string> = Object.fromEntries(['chairman', 'board', 'admin', 'meera', 'nurse', 'desk', 'billing', 'insurance', 'pharmacy', 'lab', 'support', 'suresh', 'divya', 'arun', 'asha', 'arjun', 'fathima', 'vikram', 'board2', 'board3', 'imaging', 'kiran', 'leela', 'driver', 'driver2'].map((k, i) => [k, String(9000000001 + i)]));
 
 /** One hospital on one day. `as('nurse')` is a phone in the nurse's hands; a number is anyone else's phone. */
 async function hospital(start: string) {
@@ -252,4 +252,56 @@ test('17. A signing doctor is not booked by patients, until they are given hours
   assert.equal(await listed(), false); const asha = (await h.as('asha')('me')).hats[0].patientId; await refused(h.as('asha')('visit.book', { patientId: asha, doctorId: id, date: h.today() }), /does not see patients/);
   await h.as('admin')('doctor.hours', { id, days: [0, 1, 2, 3, 4, 5, 6], from: '09:00', to: '18:00', slot: 15 }); assert.equal(await listed(), true);
   const k = (await h.as('admin')('staff.list')).find((u: any) => u.id === id); await h.as('admin')('staff.save', { id, name: k.name, phone: k.phone, role: 'doctor', title: k.title, dept: k.dept }); assert.deepEqual((await h.one('users', { id })).signs, ['scan'], 'an older app does not take the signature away');
+});
+
+const HERE = { lat: 12.95, lng: 77.61 };
+test('An emergency at home: one press, the nearest ambulance, and the emergency room is ready before it arrives', async () => {
+  const h = await hospital('2026-12-28T14:00:00'), asha = h.as('asha'), desk = h.as('desk'), driver = h.as('driver'), nurse = h.as('nurse'), patientId = (await asha('me')).hats[0].patientId;
+  const near = await h.as('asha')('emergency.near', HERE); assert.equal(near.best, 'own'); assert.equal(near.hospitals[0].free, 2, 'one of three is out already');
+  await refused(asha('ambulance.ask', { patientId, urgent: true, name: 'Asha Menon', phone: '9000000015' }), /Say where/);
+  const ask = { patientId, urgent: true, need: 'chest', name: 'Asha Menon', phone: '9000000015', address: 'Flat 4, Lake View', ...HERE }, a = await asha('ambulance.ask', ask);
+  assert.equal((await asha('ambulance.ask', ask)).id, a.id, 'a second press does not send a second ambulance');
+  const notes = (await h.find('notices')).filter((n: any) => n.word === 'n_amb_ask'); assert.ok(notes.length && notes.every((n: any) => !JSON.stringify(n).includes('chest')), 'a notification never says what is wrong');
+  h.later(4 * MIN); assert.equal((await asha('ambulance.mine')).open[0].slow, true, 'after three minutes the screen says to call 108');
+  const b = await desk('ambulance.board'), t = b.trips.find((x: any) => x.id === a.id), car = b.vehicles.find((v: any) => !v.trip), out = b.vehicles.find((v: any) => v.trip), free = b.drivers.find((d: any) => !d.trip);
+  assert.equal(b.trips[0].urgent, true); assert.equal(t.name, 'Asha Menon'); assert.equal(free.name, 'Basava Naik');
+  await refused(desk('ambulance.send', { id: a.id, vehicleId: out.id, driverId: free.id }), /already on a trip/); await refused(nurse('ambulance.send', { id: a.id, vehicleId: car.id, driverId: free.id }), 'forbidden');
+  await desk('ambulance.send', { id: a.id, vehicleId: car.id, driverId: free.id });
+  let mine = (await asha('ambulance.mine')).open[0]; assert.equal(mine.status, 'sent'); assert.equal(mine.vehicle, car.number); assert.equal(mine.driverPhone, '9000000024'); assert.ok(mine.etaAt > 0);
+  await refused(h.as('driver2')('trip.step', { id: a.id, to: 'going' }), 'forbidden'); await refused(driver('trip.step', { id: a.id, to: 'moving' }), /already done/); await refused(driver('trip.state', { id: a.id, awake: 'no', breathing: 'well', bleeding: false }), /with the patient/);
+  await driver('trip.step', { id: a.id, to: 'going' }); h.later(9 * MIN); await driver('trip.step', { id: a.id, to: 'there' });
+  await refused(h.as('divya')('ambulance.cancel', { id: a.id }), 'forbidden');
+  await driver('trip.state', { id: a.id, awake: 'drowsy', breathing: 'hard', bleeding: false, spo2: 91 }); await driver('trip.step', { id: a.id, to: 'moving' });
+  await refused(asha('ambulance.cancel', { id: a.id }), /already in the ambulance/);
+  const job = (await nurse('tasks.list')).tasks.find((x: any) => x.kind === 'ambulance_in' && x.place.startsWith(t.code)); assert.ok(job, 'the nurse is told before it arrives');
+  const coming = (await nurse('ambulance.board')).trips.find((x: any) => x.id === a.id); assert.equal(coming.state.spo2, 91); assert.equal((await nurse('ambulance.board')).unpaid.length, 0);
+  await nurse('ambulance.ready', { id: a.id, place: 'Emergency bed I03' }); assert.equal((await driver('trips.mine')).open[0].ready, 'Emergency bed I03'); assert.ok(!(await nurse('tasks.list')).tasks.some((x: any) => x.id === job.id));
+  h.later(12 * MIN); await driver('trip.step', { id: a.id, to: 'done', km: 14 });
+  const done = await h.one('trips', { id: a.id }), v = await h.one('visits', { patient_id: patientId, date: h.today() }), base = { basic: 1500_00, icu: 3500_00, transport: 800_00 }[car.kind as 'basic']; assert.equal(done.fare, base + 4 * 25_00);
+  assert.equal(done.visit_id, v.id, 'she is here for a visit, so the fare goes on that bill'); assert.ok((await h.due(v.id)).lines.some((l: any) => l.category === 'ambulance' && l.amount === done.fare));
+  assert.equal((await h.as('chairman')('reports.get', { period: 'month' })).ambulance.urgent > 0, true); assert.ok(!JSON.stringify(await h.as('board')('board.overview')).includes('Asha'));
+});
+
+test('A stranger on the road, a ride home booked ahead, and the fares', async () => {
+  const h = await hospital('2026-12-28T10:00:00'), by = h.as('9876500001'), desk = h.as('desk'), driver = h.as('driver'), at = Date.parse('2026-12-29T11:00:00+05:30');
+  const a = await by('ambulance.ask', { urgent: true, need: 'accident', name: 'Unknown', phone: '9876500001', ...HERE }); assert.equal((await by('ambulance.mine')).open.length, 1, 'someone without a patient file can ask as well');
+  await refused(desk('ambulance.cancel', { id: a.id }), /reason/); await desk('ambulance.cancel', { id: a.id, reason: 'The caller says 108 has come' }); assert.equal((await by('ambulance.mine')).past[0].reason, 'The caller says 108 has come');
+  const arun = h.as('arun'), patientId = (await arun('me')).hats[0].patientId, ask = { patientId, urgent: false, way: 'home', name: 'Suresh Kumar', phone: '9000000014', move: 'wheelchair', kind: 'transport', at };
+  await refused(arun('ambulance.ask', ask), /address/i); await refused(arun('ambulance.ask', { ...ask, address: 'Jayanagar', at: at - 5 * DAY }), /next 30 days/); await refused(h.as('asha')('ambulance.ask', { ...ask, address: 'Jayanagar' }), 'forbidden');
+  const r = await arun('ambulance.ask', { ...ask, address: 'Jayanagar' }), b = await desk('ambulance.board'), car = b.vehicles.find((v: any) => v.kind === 'transport'), d = b.drivers.find((x: any) => x.name === 'Basava Naik');
+  await desk('ambulance.send', { id: r.id, vehicleId: car.id, driverId: d.id }); assert.equal((await desk('ambulance.board')).vehicles.find((v: any) => v.id === car.id).trip, null, 'a booking for tomorrow does not block it today');
+  h.later(25 * HOUR); for (const to of ['going', 'there', 'moving']) await driver('trip.step', { id: r.id, to }); assert.ok(!(await h.find('tasks', { kind: 'ambulance_in', order_id: r.id })).length, 'nobody waits at the door for a trip home');
+  await h.pay('arun', (await h.one('visits', { patient_id: patientId, kind: 'ipd' })).id, 1_00);
+  await driver('trip.step', { id: r.id, to: 'done', km: 6 }); const t = await h.one('trips', { id: r.id }); assert.equal(t.fare, 800_00); assert.equal(t.visit_id, null, 'the bill is closed, so the desk collects it');
+  await refused(h.as('nurse')('ambulance.paid', { id: r.id, method: 'upi' }), 'forbidden'); await desk('ambulance.paid', { id: r.id, method: 'upi' }); await refused(desk('ambulance.paid', { id: r.id, method: 'upi' }), /already paid/);
+  assert.equal((await h.as('admin')('board.overview')).days.at(-1).amount >= 800_00, true); assert.equal((await arun('ambulance.mine')).past[0].paid, true);
+});
+
+test('Setting up ambulances, and a hospital without them', async () => {
+  const h = await hospital('2026-12-28T10:00:00'), admin = h.as('admin'), s = await admin('setup.get');
+  await refused(admin('vehicle.save', { number: 'KA05AB1108', kind: 'basic' }), /already added/); await admin('vehicle.save', { number: 'ka 01 zz 9999', kind: 'basic' });
+  const f = await admin('fleet.get'), v = f.vehicles.find((x: any) => x.number === 'KA 01 ZZ 9999'); await admin('vehicle.remove', { id: v.id }); await refused(admin('vehicle.remove', { id: f.vehicles.find((x: any) => x.busy).id }), /still has a trip/);
+  await admin('fleet.save', { ...f.fares, basic: 1200_00, lat: 12.9, lng: 77.6 }); assert.equal((await h.as('asha')('emergency.near')).fares.basic, 1200_00);
+  await admin('setup.save', { name: s.name, kind: s.kind, parts: s.parts.filter((p: string) => p !== 'ambulance'), departments: s.departments, theatres: s.theatres, consultFee: s.consultFee, approveAbove: s.approveAbove });
+  await refused(h.as('desk')('ambulance.board'), 'part_off'); await refused(h.as('asha')('ambulance.ask', { urgent: true, name: 'Asha', phone: '9000000015', ...HERE }), /108/);
 });

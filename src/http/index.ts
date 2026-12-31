@@ -16,11 +16,13 @@ if (live && !env.DATABASE_URL) stop('Set DATABASE_URL to your PostgreSQL databas
 if (live && !(env.SMS_URL && env.SMS_TOKEN)) stop('Set SMS_URL and SMS_TOKEN so people can receive their login code.');
 if (env.RAZORPAY_KEY_ID && !(env.RAZORPAY_KEY_SECRET && env.RAZORPAY_WEBHOOK_SECRET)) stop('Razorpay needs RAZORPAY_KEY_SECRET and RAZORPAY_WEBHOOK_SECRET as well.');
 
+if (env.CONNECTED_KEY && env.CONNECTED_KEY.length < 24) stop('CONNECTED_KEY must have at least 24 characters. Make one with: openssl rand -hex 24');
+
 const services: Services = {
   hospital: env.HOSPITAL_NAME ?? (demo ? 'Rekha Hospital' : 'Your hospital'), demo, now: Date.now,
   sendCode: env.SMS_URL ? smsBy(env.SMS_URL, env.SMS_TOKEN!) : async (phone, code) => console.log(`Login code for ${phone}: ${code}`),
   payments: env.RAZORPAY_KEY_ID ? razorpay(env.RAZORPAY_KEY_ID, env.RAZORPAY_KEY_SECRET!, env.PUBLIC_URL) : live ? null : testPayments,
-  push: pushConfig(env), others: env.CONNECTED_HOSPITALS ? othersFrom(env.CONNECTED_HOSPITALS) : demo ? sampleOthers : null,
+  linkKey: env.CONNECTED_KEY || null, push: pushConfig(env), others: env.CONNECTED_HOSPITALS ? othersFrom(env.CONNECTED_HOSPITALS, env.CONNECTED_KEY) : demo ? sampleOthers : null,
 };
 const push = env.FIREBASE_SERVICE_ACCOUNT ? await firebase(resolve(env.FIREBASE_SERVICE_ACCOUNT)) : null;
 const db = env.DATABASE_URL ? await postgres(env.DATABASE_URL) : await embedded(resolve(env.DATA_DIR ?? '.data'));
