@@ -1,6 +1,6 @@
 # SevaCare server
 
-The backend of SevaCare, a hospital ERP for everyone in a hospital: chairman, board, administrators, doctors, nurses, front desk, billing, insurance desk, pharmacy, lab, X-ray and scan room, ward support, patients and their attenders. Node, PostgreSQL, and notifications by Firebase.
+The backend of SevaCare, a hospital ERP for everyone in a hospital: chairman, board, administrators, doctors, nurses, front desk, billing, insurance desk, pharmacy, lab, X-ray and scan room, ward support, ambulance drivers, patients and their attenders. Node, PostgreSQL, and notifications by Firebase.
 
 - Website: [Seva-care-frontend-angular-](https://github.com/Thanmai950/Seva-care-frontend-angular-) (Angular)
 - Android app: [Seva-care-android-](https://github.com/Thanmai950/Seva-care-android-) (Kotlin, Jetpack Compose)
@@ -46,6 +46,8 @@ Everyone in the sample hospital is invented. Sign in with a number below and the
 | X-ray and scan room | Salim Pasha | 90000 00021 |
 | Radiologist, signs X-ray and scan reports | Dr Kiran Joshi | 90000 00022 |
 | Pathologist, signs blood reports | Dr Leela Thomas | 90000 00023 |
+| Ambulance driver, free now | Basava Naik | 90000 00024 |
+| Ambulance driver, out on a trip | Yogesh Kumar | 90000 00025 |
 
 Any other number signs in as a new patient.
 
@@ -58,7 +60,7 @@ Any other number signs in as a new patient.
 5. Add the chairman under Staff. From then on only the chairman changes who is on the board and the approval limit.
 6. Back up the database every day and practise restoring it.
 
-Each hospital runs its own copy with its own database, so one hospital can never see another's patients. Tables are created on first start. The server refuses to start in production in demo mode, without a database, or without an SMS service. A clinic can switch off wards, insurance, pharmacy, lab, theatres or the blood bank, and those screens disappear.
+Each hospital runs its own copy with its own database, so one hospital can never see another's patients. Tables are created on first start. The server refuses to start in production in demo mode, without a database, or without an SMS service. A clinic can switch off wards, insurance, pharmacy, lab, theatres, the blood bank or ambulances, and those screens disappear.
 
 ### Notifications (Firebase)
 
@@ -91,11 +93,24 @@ Create a webhook to `https://<your address>/webhooks/razorpay` for the event `pa
 
 The usual ranges in `src/core/tests.ts` are starting values for adults. The hospital's own lab must confirm them under **Test ranges** before real use. Pictures are photos or exported images (JPEG, PNG, WebP). A direct connection to the machines (DICOM, PACS, analysers) is not built.
 
+## Ambulances and emergencies
+
+1. **Emergency help** is on the first page, even before signing in. **Call 108** comes first: an ordinary phone call to the government's free ambulance. SevaCare has no link to 108, and the app says so.
+2. Signed in, a patient or attender presses once, and once more to confirm. The request, with the place, the phone number and what happened, goes to the **nearest hospital with a free ambulance**: this one, or a connected one. First aid for that problem stays on the screen until help comes.
+3. The **front desk** sees it at the top of **Ambulance**, with a clock. The best vehicle and a free driver are chosen already.
+4. The **driver** has one screen: the way, one big button for the next step, and calls to the family and the hospital. With the patient, the driver sends how they are.
+5. **Nurses and doctors** see who is coming, how the patient is and in how many minutes, and say where the team waits. The driver and the family read it.
+6. The **fare** goes on the bill of a patient with an open visit. Otherwise the desk collects it, or joins the trip to a patient.
+
+An ambulance can also be **booked for a day and time**, to the hospital or home. Under **Setup, Ambulances**, add the vehicles, prices and the hospital's place on the map, and add drivers under Staff.
+
+Minutes are worked out from the straight distance, not from traffic. The driver's place is read only while a trip is open and the app is on the screen. A doctor must approve the first aid texts (`fa_` in `src/core/words.ts`) before real use.
+
 ## Connected hospitals
 
 A patient gets a code at hospital B, types it under **Bring from a hospital** at hospital A, and B's visits, tests, vaccines and allergies are copied into their record at A. The date of birth must match, only the hospitals listed here can be asked, and the patient sees at B who opened the record.
 
-In `.env`, list the others by name and address: `CONNECTED_HOSPITALS=City Care=https://care.city.example, Lake View=https://care.lakeview.example`. Each hospital keeps its own database. In the sample hospital, two invented hospitals can be tried with the code 11111-11111. This is SevaCare's own link. It is not the national ABDM network.
+In `.env`, list the others by name and address: `CONNECTED_HOSPITALS=City Care=https://care.city.example, Lake View=https://care.lakeview.example`. Each hospital keeps its own database. In the sample hospital, two invented hospitals can be tried with the code 11111-11111. For emergencies, all of them also need the same `CONNECTED_KEY`, a long secret that you share only with each other. With it they can see how many ambulances and emergency beds are free, and pass a request on. This is SevaCare's own link. It is not the national ABDM network.
 
 ## How the apps talk to it
 
@@ -133,4 +148,5 @@ After changing words, icons, names or rules, update the two apps, cloned next to
 - Salaries are worked out from the monthly salary, unpaid days, additions and cuts. PF, ESI and tax are not calculated, and no money is moved.
 - The ABHA number is stored but not linked to ABDM. Phone numbers, rupees and tax year follow India.
 - Scan pictures are uploaded by hand and lab values are typed: no link to scan or lab machines yet. No video visits or iPhone app.
+- No link to the 108 or 112 control rooms, no live map and no traffic. Calling 108 is a phone call.
 - One server at a time. Running several needs a shared channel for live updates.
