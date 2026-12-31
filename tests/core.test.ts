@@ -300,7 +300,7 @@ for (const [engine, open] of engines) describe(`hospital on ${engine}`, () => {
   });
 
   test('insurance: a policy saved at home is used at the desk, and the family answers the insurance desk', async () => {
-    const pid = who.asha.hats[0].patientId, insurer = (await find('insurers', { name: 'Suraksha General Insurance' }))[0];
+    const pid = who.asha.hats[0].patientId, insurer = (await find('insurers', { name: 'Star Health and Allied Insurance' }))[0];
     await denied(as('nurse')('policy.save', { patientId: pid, insurer: 'X', number: '1', sumLeft: 1, roomCap: null, proportionate: false, copay: 0 }));
     const saved = await as('asha')('policy.save', { patientId: pid, insurerId: insurer.id, insurer: 'ignored', number: 'SG-9', sumLeft: 20000000, roomCap: null, proportionate: false, copay: 0 });
     assert.equal(saved.insurer, insurer.name);
@@ -388,7 +388,7 @@ for (const [engine, open] of engines) describe(`hospital on ${engine}`, () => {
     const month = '2026-12', at = as('admin'), chair = as('chairman'), nurse = (await at('pay.month', { month })).list.find((x: any) => x.role === 'nurse');
     await denied(as('nurse')('pay.month', { month })); await denied(as('board')('pay.month', { month }));
     await at('pay.edit', { month, userId: nurse.userId, unpaidDays: 2, extra: 0, cut: 0 });
-    const net = nurse.basic - Math.round(nurse.basic * 2 / 31);
+    const earned = nurse.basic - Math.round(nurse.basic * 2 / 31 / 100) * 100, half = Math.round(earned / 2), net = earned - Math.round(half * .12 / 100) * 100 - Math.ceil(half * .0075 / 100) * 100 - 200_00;
     assert.equal((await at('pay.month', { month })).list.find((x: any) => x.userId === nurse.userId).net, net);
     const mine = (await find('users', { role: 'admin' }))[0];
     await denied(at('pay.set', { userId: mine.id, pay: 99_000_00 })); await denied(at('pay.edit', { month, userId: mine.id, unpaidDays: 0, extra: 100, cut: 0 }));

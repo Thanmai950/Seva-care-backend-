@@ -48,6 +48,10 @@ Everyone in the sample hospital is invented. Sign in with a number below and the
 | Pathologist, signs blood reports | Dr Leela Thomas | 90000 00023 |
 | Ambulance driver, free now | Basava Naik | 90000 00024 |
 | Ambulance driver, out on a trip | Yogesh Kumar | 90000 00025 |
+| Insurance company, sample of Star Health | Farida Contractor | 90000 00026 |
+| Insurance company, sample of HDFC ERGO | Mohit Bansal | 90000 00027 |
+
+The insurance companies carry real names so a demonstration feels familiar. They are not connected and decide nothing here, and no real money moves.
 
 Any other number signs in as a new patient.
 
@@ -144,8 +148,9 @@ After changing words, icons, names or rules, update the two apps, cloned next to
 
 ## Not included yet
 
-- Insurance requests are recorded by the insurance desk, not sent electronically. Sending them needs registration on the National Health Claims Exchange.
-- Salaries are worked out from the monthly salary, unpaid days, additions and cuts. PF, ESI and tax are not calculated, and no money is moved.
+- At a real hospital the insurance desk records what the insurer answers. Sending claims electronically needs registration on the National Health Claims Exchange. Only the sample hospital has insurance companies that answer and pay inside the app.
+- A claim keeps what was approved, what reached the bank, the tax taken at source and what is missing. The desk can ask for more, remind, and close a short payment. Nothing missing is charged to the family.
+- Salaries are worked out from the monthly salary, unpaid days, additions and cuts, with PF, ESI, professional tax and an estimate of income tax. The figures are those of December 2026 with Karnataka's professional tax, set under Salaries, Salary rules. The hospital's accountant must confirm them. No money is moved and no return is filed.
 - The ABHA number is stored but not linked to ABDM. Phone numbers, rupees and tax year follow India.
 - Scan pictures are uploaded by hand and lab values are typed: no link to scan or lab machines yet. No video visits or iPhone app.
 - No link to the 108 or 112 control rooms, no live map and no traffic. Calling 108 is a phone call.
