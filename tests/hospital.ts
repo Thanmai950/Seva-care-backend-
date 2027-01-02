@@ -18,7 +18,7 @@ export async function hospital(start: string) {
   const as = (who: string): Call => async (action, input = {}) => dispatch(db, services, actions, action, input, tokens[who] ??= await signIn(PHONE[who] ?? who));
   const find = (t: any, w = {}) => db.tx(s => s.find(t, w)), one = async (t: any, w = {}) => { const [x] = await find(t, w); assert.ok(x, `no ${t} like ${JSON.stringify(w)}`); return x; };
   return {
-    as, find, one, signIn, // Staff are signed out after twelve hours, so everyone signs in again for the next shift.
+    services, as, find, one, signIn, // Staff are signed out after twelve hours, so everyone signs in again for the next shift.
     later: (ms: number) => { now += ms; since += ms; if (since > 11 * HOUR) { since = 0; for (const k in tokens) delete tokens[k]; } }, today: () => dayOf(now),
     bed: async (category: string) => (await one('beds', { category, status: 'free' })).id as string,
     doctor: async (name: string) => (await one('users', { name })).id as string,

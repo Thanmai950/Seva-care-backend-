@@ -21,6 +21,8 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: 22, cache: npm }
       - run: npm ci
+      - name: No library with a known serious hole
+        run: npm audit --omit=dev --audit-level=high
       - run: npm run check
       - run: PGPASSWORD=test createdb -h localhost -U postgres two
       - name: Hospital rules in memory, on the built-in database and on PostgreSQL

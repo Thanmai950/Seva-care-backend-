@@ -43,7 +43,16 @@ async function migrate(query: Query) {
   for (const i of indexes) await query(i);
 }
 
-export type SqlDatabase = Database & { close(): Promise<void> };
+/** Removes what nobody needs any more: used login codes, old sessions with their push addresses, and keys of work sent late. */
+async function tidy(query: Query, now: number) {
+  const DAY = 86_400_000;
+  await query('delete from otps where created_at < $1', [now - DAY]);
+  await query('delete from once where created_at < $1', [now - 3 * DAY]);
+  await query('delete from devices where session_id in (select id from sessions where greatest(expires_at, created_at) < $1)', [now - 90 * DAY]);
+  await query('delete from sessions where greatest(expires_at, created_at) < $1', [now - 90 * DAY]);
+}
+
+export type SqlDatabase = Database & { clean(now: number): Promise<void>; close(): Promise<void> };
 
 /** PostgreSQL. Serializable transactions stop two people taking the same bed or paying the same share. */
 export async function postgres(url: string): Promise<SqlDatabase> {
@@ -67,7 +76,7 @@ export async function postgres(url: string): Promise<SqlDatabase> {
         await new Promise(r => setTimeout(r, Math.random() * 40 * (attempt + 1)));
       }
     },
-    close: () => pool.end(),
+    clean: now => tidy((q, v) => pool.query(q, v as any[]), now), close: () => pool.end(),
   };
 }
 
@@ -75,5 +84,5 @@ export async function postgres(url: string): Promise<SqlDatabase> {
 export async function embedded(dir?: string): Promise<SqlDatabase> {
   const db = await PGlite.create(dir);
   await migrate((q, v) => db.query<Row>(q, v as any[]));
-  return { tx: fn => db.transaction(tx => fn(storeOn((q, v) => tx.query<Row>(q, v as any[])))), close: () => db.close() };
+  return { tx: fn => db.transaction(tx => fn(storeOn((q, v) => tx.query<Row>(q, v as any[])))), clean: now => tidy((q, v) => db.query<Row>(q, v as any[]), now), close: () => db.close() };
 }
