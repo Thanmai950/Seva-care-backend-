@@ -59,7 +59,7 @@ Any other number signs in as a new patient.
 
 1. Copy `.env.example` to `.env` and fill it in.
 2. With Docker, which also builds the website: `DB_PASSWORD=<a strong password> docker compose up -d`. Without: build the website, copy its `dist/browser` to `website`, then `npm ci && npm start` with your own PostgreSQL.
-3. Put an HTTPS proxy (Caddy, Nginx or your host's own) in front of port 4000. It must pass WebSocket connections for `/live`. If you use no proxy, leave `TRUST_PROXY` empty.
+3. Put an HTTPS proxy (Caddy, Nginx or your host's own) in front of port 4000. It must pass WebSocket connections for `/live`. `TRUST_PROXY` is the number of proxies in front, usually 1. If you use no proxy, leave it empty.
 4. Sign in with `FIRST_ADMIN_PHONE` and follow **Setup**: hospital details, wards and beds, prices, medicines, staff, insurers, open. Price and staff lists can be pasted from a spreadsheet.
 5. Add the chairman under Staff. From then on only the chairman changes who is on the board and the approval limit.
 6. Back up the database every day and practise restoring it.
@@ -136,6 +136,19 @@ npm test        # add TEST_DATABASE_URL and TEST_DATABASE_URL_2, two empty datab
 ```
 
 After changing words, icons, names or rules, update the two apps, cloned next to this repository: `npm run android:shared && npm run android:sample` here, and `npm run shared` in the website.
+
+## Security
+
+What the server does by itself:
+
+- **Signing in:** codes work once, for five minutes, with five tries. Passwords are kept as a slow salted hash, easy ones are refused, and five wrong tries lock the password for 15 minutes. The answer never shows who has an account. Staff are signed out after 12 hours.
+- **Signed-in devices:** everyone sees where their account is open and can sign out any device. A sign-in on a new device is announced. Switching off a staff account or changing its number ends every session at once.
+- **Who may do what** is decided on the server for each request, never on a screen. Opening a health record, a document or a patient's file is written to **Activity**, together with locked accounts. Entries cannot be changed in the app.
+- **Requests** are checked and limited in number and size. Stored photos must really be photos. Browsers get a strict content policy, and other websites cannot use the server or the live line.
+- **Payments** count only with Razorpay's signature. Practice payments exist only in the sample hospital.
+- Used codes, old sessions and old push addresses are deleted.
+
+What the hospital has to do: HTTPS in front, `TRUST_PROXY` set to the real number of proxies, a disk or database that is encrypted, daily backups kept elsewhere, updates, and an independent security test. To report a problem, see [SECURITY.md](SECURITY.md).
 
 ## Before real patients use it
 

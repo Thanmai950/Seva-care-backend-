@@ -18,10 +18,16 @@ if (env.RAZORPAY_KEY_ID && !(env.RAZORPAY_KEY_SECRET && env.RAZORPAY_WEBHOOK_SEC
 
 if (env.CONNECTED_KEY && env.CONNECTED_KEY.length < 24) stop('CONNECTED_KEY must have at least 24 characters. Make one with: openssl rand -hex 24');
 
+if (live && !env.SMS_URL!.startsWith('https://')) stop('SMS_URL must start with https://, because login codes travel over it.');
+if (env.PUBLIC_URL && live && !env.PUBLIC_URL.startsWith('https://')) stop('PUBLIC_URL must start with https://.');
+const hops = Number(env.TRUST_PROXY || 0);
+if (!Number.isInteger(hops) || hops < 0 || hops > 5) stop('TRUST_PROXY is the number of proxies in front of the server: 0, or 1 for most hospitals.');
+if (!live && !demo) console.warn('NODE_ENV is not production: login codes are written to this log and online payment is off. Use this only to develop.');
+
 const services: Services = {
   hospital: env.HOSPITAL_NAME ?? (demo ? 'Rekha Hospital' : 'Your hospital'), demo, now: Date.now,
   sendCode: env.SMS_URL ? smsBy(env.SMS_URL, env.SMS_TOKEN!) : async (phone, code) => console.log(`Login code for ${phone}: ${code}`),
-  payments: env.RAZORPAY_KEY_ID ? razorpay(env.RAZORPAY_KEY_ID, env.RAZORPAY_KEY_SECRET!, env.PUBLIC_URL) : live ? null : testPayments,
+  payments: env.RAZORPAY_KEY_ID ? razorpay(env.RAZORPAY_KEY_ID, env.RAZORPAY_KEY_SECRET!, env.PUBLIC_URL) : demo ? testPayments : null,
   linkKey: env.CONNECTED_KEY || null, push: pushConfig(env), others: env.CONNECTED_HOSPITALS ? othersFrom(env.CONNECTED_HOSPITALS, env.CONNECTED_KEY) : demo ? sampleOthers : null,
 };
 const push = env.FIREBASE_SERVICE_ACCOUNT ? await firebase(resolve(env.FIREBASE_SERVICE_ACCOUNT)) : null;
@@ -33,7 +39,9 @@ if (first?.success) await db.tx(async s => {
   if (!(await s.find('users', { role: 'admin' })).length) await s.insert('users', { id: newId(), phone: first.data, name: 'Admin', role: 'admin', created_at: Date.now() });
 });
 
-const app = await buildApp({ db, services, webhookSecret: env.RAZORPAY_WEBHOOK_SECRET, web: resolve(env.WEB_DIR ?? 'website'), push, log: true, trustProxy: env.TRUST_PROXY === '1',
+const app = await buildApp({ db, services, webhookSecret: env.RAZORPAY_WEBHOOK_SECRET, web: resolve(env.WEB_DIR ?? 'website'), push, log: true, trustProxy: hops,
   origins: env.APP_ORIGINS?.split(',') ?? (live ? [] : ['http://localhost:4200']) });
 await app.listen({ port: Number(env.PORT ?? 4000), host: env.HOST ?? '0.0.0.0' });
+const clean = () => db.clean(Date.now()).catch(e => app.log.error(e));
+void clean(); setInterval(clean, 6 * 3_600_000).unref();
 for (const s of ['SIGINT', 'SIGTERM'] as const) process.on(s, async () => { await app.close(); await db.close(); process.exit(0); });

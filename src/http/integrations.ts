@@ -19,9 +19,9 @@ export function razorpay(keyId: string, secret: string, returnUrl?: string): Non
 }
 export const testPayments: NonNullable<Services['payments']> = { mode: 'test', createLink: async p => ({ gatewayId: 'test_' + p.id, url: null }) };
 
-export function signatureOk(rawBody: Buffer, signature: unknown, secret: string) {
-  const want = createHmac('sha256', secret).update(rawBody).digest('hex');
-  return typeof signature === 'string' && signature.length === want.length && timingSafeEqual(Buffer.from(signature), Buffer.from(want));
+export function signatureOk(rawBody: Buffer | undefined, signature: unknown, secret: string) {
+  if (!rawBody || typeof signature !== 'string' || !/^[0-9a-f]{64}$/.test(signature)) return false;
+  return timingSafeEqual(Buffer.from(signature, 'hex'), createHmac('sha256', secret).update(rawBody).digest());
 }
 
 /** Sends the login code through whichever SMS provider the hospital uses, as a small signed web request. */

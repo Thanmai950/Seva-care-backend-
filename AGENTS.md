@@ -12,4 +12,6 @@
 - Work that may be saved without internet is listed in `src/core/later.ts`. Add an action only if doing it late is safe.
 - Both apps depend on the names of actions and fields. When you change one, change all three repositories, the server first, and keep the old name working until phones have updated.
 - After a change: `npm run check && npm test`. Then update what the apps share (README, "How it is arranged").
+- Calls to another company's server (SMS, payment page) go in `ctx.after`, never inside the transaction, which may run twice.
+- Use `zDate` for days and `photo` with `realPhoto` for pictures. A new action that carries a photo must be added to `PHOTOS` in `src/http/app.ts`, or its body is refused as too large.
 - Never commit `.env` or a Firebase service account.
